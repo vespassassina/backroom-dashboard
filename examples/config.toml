@@ -1,0 +1,96 @@
+# Backroom settings. Copy to ~/.config/backroom/config.toml and keep what you need.
+# Everything is optional: what is not configured is not shown. Restart Backroom after editing.
+# The addresses below are placeholders.
+
+[server]
+# Names and addresses you open Backroom with. The first one is used in links and in the certificate.
+# Default: the hostname, hostname.local, the LAN address and localhost.
+# names = ["backroom.lan", "192.168.1.20", "localhost"]
+# Services shown on the System page. Buttons need system/backroom-control (see README).
+services = ["backroom", "cron", "ssh"]
+# fixed = { somedaemon = "Off on purpose" }        # services without buttons, and why
+# Reachable from outside through a tunnel that checks who you are (Cloudflare Access):
+# public = "backroom.example.com"
+# tunnel_ip = "192.168.1.2"                        # only this address may use the public name
+
+[today]
+# Actions shown as buttons on the home page. Default: the first five.
+# quick = ["check-disks", "check-docker"]
+
+# Proxmox nodes, read over SSH as root. The first one answers for the whole cluster.
+# [[nodes]]
+# name = "pve"
+# ip = "192.168.1.10"
+# ssh = false          # a cluster member to draw on the map but not ask over SSH
+
+# Guests of those nodes. docker = true: list the containers inside (LXC only, through `pct exec`).
+# [[guests]]
+# id = 101
+# node = "pve"
+# ip = "192.168.1.11"
+# docker = true
+
+# Things that should answer on the network.
+# [[devices]]
+# name = "NAS"
+# ip = "192.168.1.30"
+# port = 5001
+# note = "backups; on in the evening"
+# hours = [20, 24]     # when it should be up. "always" (default) or "never": off is normal
+# tile = true          # also a tile on the home page
+
+# Your web pages, grouped. container: the Docker container that serves it.
+# [[links]]
+# group = "Apps"
+# name = "Portainer"
+# url = "https://portainer.lan:9443"
+# note = "Docker stacks"
+# container = "portainer"
+
+# [pages]                                           # page to open for a host, guest or device on the map
+# network = "https://192.168.1.1"
+# pve = "https://pve.lan:8006"
+
+# [network]
+# label = "Home network"
+# unifi_console = "My Console"                      # name in UniFi Site Manager; key in ~/.unifi_key
+# tunnel_url = "https://ha.example.com/"            # any public name served through your tunnel
+# gate_url = "https://backroom.example.com/"        # must redirect to Cloudflare Access
+
+# [home_assistant]                                  # long-lived token in ~/.ha_token
+# url = "http://homeassistant.local:8123"
+# power = "sensor.grid_power"                       # W
+# cost = "sensor.grid_cost_today"
+# peak = "sensor.grid_peak_demand"                  # W
+# currency = "€"
+# notify = "mobile_app_your_phone"                  # notify service for phone pushes
+# ignore_batteries = ["phone", "car"]               # charged, not replaced
+
+# [certs]                                           # certificates of your own CA to watch
+# cafile = "~/.config/backroom/root.crt"
+# hosts = ["nas.lan:5001", "pve.lan:8006"]
+
+# [health]
+# log = "homelab/healthcheck.log"                   # your own daily check, see README
+
+# Other computers for the Machines page. Read over SSH, nothing is installed on them.
+# [[machines]]
+# id = "pve"
+# name = "pve"
+# note = "main host"
+# address = "192.168.1.10"
+# ssh = "root@192.168.1.10"
+# os = "linux"                                      # or "windows"; "nas" (Synology DSM) or "unifi" need no ssh
+# command = "sh -s"                                 # e.g. "pct exec 101 -- sh -s" through a Proxmox host
+
+# A machine with os = "nas": DSM's API, with the password in ~/.nas_pass.
+# [nas]
+# account = "backroom"                              # DSM account to sign in with
+# url = "https://nas.lan:5001/webapi/entry.cgi"     # default: the machine's address, port 5001
+# cafile = "~/.config/backroom/root.crt"            # your own CA. Default: [certs] cafile, else the system's
+# A machine with os = "unifi" uses unifi_console under [network] and ~/.unifi_key.
+
+# A Windows PC with Ollama, for the actions unload-models, switch-model and restart-ollama.
+# [models]
+# ssh = "you@desktop.lan"
+# task = "Ollama Server"                            # scheduled task that runs Ollama

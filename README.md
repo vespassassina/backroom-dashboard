@@ -1,0 +1,234 @@
+# Backroom
+
+A small web page for the machine where your [Claude Code](https://claude.com/claude-code) runs, and for the
+home lab around it: what needs you, what ran by itself, your projects, scheduled jobs, and everything Claude is
+configured with.
+
+Plain Python standard library and plain JavaScript files. No framework, no database server, no build step, no
+packages to install.
+
+Backroom is a personal project. It is not made or endorsed by Anthropic.
+
+## What it is for
+
+You keep a Linux box (a VM, a container, a small PC) where Claude Code looks after your servers and code.
+Backroom is the page you open from your laptop or phone to see and steer that box without a terminal.
+
+It works with nothing configured. Add your hosts, Home Assistant or UniFi console to one settings file, and the
+page grows the matching tiles. What you do not configure is not shown.
+
+## Features
+
+**Every day**
+
+- **Today**: what needs you (approval requests, failed runs, things that are down, certificates close to
+  expiry), with fix buttons and snooze, and what ran by itself.
+- **To do**: tasks, fixes and reviews. Run opens a Claude chat on one. A nightly pass by a small model can
+  update the list from what it finds.
+- **Chat**: Claude Code in a side panel, with Allow and Deny buttons for what it wants to run, several sessions,
+  and session history. It can also use the page itself: to-do items, scheduled jobs, machines, appearance and
+  more. Changes such as jobs, services, cleanup or actions wait for your yes.
+- **Search** (Ctrl-K or `/`) finds actions and pages.
+
+**Projects**
+
+- One card per repo on GitHub and per local folder: status, epics, sprints and tasks, a project map, files and
+  releases. Grid or list, favourites pinned on top. A project file can be pinned as its own tab.
+- Spec, Design, Plan and Build buttons start an agent on the project. Create a map has one draw the project map.
+- An **MCP server** (`/mcp`) lets agents on other machines report status and tasks. See
+  [docs/AGENT-PROMPT.md](docs/AGENT-PROMPT.md).
+
+**Running things**
+
+- **Actions**: buttons for fixed commands that you list in a file. Anything that changes or powers something
+  asks first. No AI involved. Results can be sent by email, Telegram, phone push, browser notification, ntfy,
+  Discord, Slack or a webhook (set up on the Messaging page).
+- **Scheduled jobs**: the crontab with a wizard to add, edit, pause and delete jobs, and the run history.
+- **Services**: start, stop and autostart of the services you list.
+- **Storage**: merged and clean git worktrees, and caches that are rebuilt when needed.
+- **Terminal**: one shell of the Backroom user in the browser, kept by `tmux` so it survives a restart. The chat
+  can read it and type a command into it, but cannot press Enter there. Not available through the outside name.
+
+**Claude's configuration**
+
+- Instruction files, memory, skills, permissions (with presets), MCP servers, logs.
+- **Keys**: add and replace API keys. Values are never shown.
+- Every change keeps the old version in a backup folder and is written to an audit log.
+
+**Home lab (optional)**
+
+- Proxmox nodes, guests, Docker containers and devices on a live map, with links to their web pages.
+- CPU, memory, disk and GPU of other computers, read over SSH. Nothing is installed on them. Add, change and
+  remove Linux and Windows machines under Settings, Lab machines. A Synology NAS and a UniFi gateway listed in
+  the settings file are read over their own APIs.
+- Home Assistant power and cost tiles, UniFi network status, Cloudflare tunnel and login check.
+- Load and unload models on a Windows PC running Ollama.
+
+**Look**
+
+- Light and dark, colour themes (presets, your own or a random one), card and icon colours, icon and header
+  title of your choice.
+- Works on a phone.
+
+## Requirements
+
+- Linux with systemd and cron. Developed on Debian 13; other systems are not tested.
+- Python 3.11 or newer, and `openssl`.
+- [Claude Code](https://claude.com/claude-code), installed and signed in as the user Backroom runs as.
+- Optional: `gh` (GitHub projects), `tmux` (the Terminal page and resuming sessions), SSH key access to the
+  machines you want to see.
+
+On Debian or Ubuntu:
+
+```bash
+sudo apt install python3 openssl cron git tmux
+```
+
+## Install
+
+Read [Security](#security) first. Run these as the user who uses Claude Code, not as root.
+
+1. Get the code:
+
+```bash
+git clone https://github.com/vespassassina/backroom-dashboard.git ~/backroom && cd ~/backroom
+```
+
+2. Create your settings and actions, and edit them. Both are optional.
+
+```bash
+mkdir -p ~/.config/backroom && cp -n examples/config.toml examples/actions.toml ~/.config/backroom/
+```
+
+Set `[server] names` to every name and address you will type in the browser. The certificate is made for these,
+and other names are refused.
+
+3. Make the password and the certificate:
+
+```bash
+python3 backroom.py init
+```
+
+4. Try it in the foreground, then stop it with Ctrl-C:
+
+```bash
+python3 backroom.py serve
+```
+
+Open `https://<your-host>:8790`, user `admin`, password in `~/.config/backroom/password`. The certificate is
+self-signed, so the browser warns once.
+
+5. Run it as a service:
+
+```bash
+sed "s|@USER@|$USER|g; s|@HOME@|$HOME|g; s|@APP@|$PWD|g" system/backroom.service | sudo tee /etc/systemd/system/backroom.service > /dev/null
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now backroom
+```
+
+### Service buttons (optional)
+
+The page runs without sudo. To let it start and stop services, a root-owned script accepts a short, fixed list.
+Edit the list in `system/backroom-control` to match `services` in your settings **before** installing it.
+
+```bash
+sudo install -D -m 755 -o root system/backroom-control /usr/local/lib/backroom/backroom-control
+```
+
+```bash
+sed "s|@USER@|$USER|g" system/backroom-control.socket | sudo tee /etc/systemd/system/backroom-control.socket > /dev/null
+```
+
+```bash
+sudo cp 'system/backroom-control@.service' /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now backroom-control.socket
+```
+
+### Nightly jobs (optional)
+
+Add these with `crontab -e`, or on the Scheduled jobs page. Change the path if you cloned elsewhere.
+
+```text
+0 0 * * *   /usr/bin/python3 $HOME/backroom/todo.py review >> $HOME/.config/backroom/todo-review.log 2>&1
+50 23 * * * /usr/bin/python3 $HOME/backroom/projects.py sync >> $HOME/.config/backroom/projects-sync.log 2>&1
+30 3 * * *  /usr/bin/python3 $HOME/backroom/storage.py tidy >> $HOME/.config/backroom/tidy.log 2>&1
+```
+
+The first one calls Claude (Haiku) once a night. The last one deletes merged, clean git worktrees, merged branches
+and some caches that are rebuilt when needed; see what it
+would do first with `python3 storage.py tidy --dry-run`.
+
+## Configure
+
+`~/.config/backroom/config.toml` holds what is particular to you; [examples/config.toml](examples/config.toml)
+explains every setting. Restart after editing: `sudo systemctl restart backroom`.
+
+Secrets are not in that file. They are separate files in your home folder, readable only by you (`chmod 600`),
+and can be added on the Keys page:
+
+| File | For |
+|---|---|
+| `~/.ha_token` | Home Assistant long-lived token |
+| `~/.unifi_key` | UniFi Site Manager API key |
+| `~/.smtp_gmail` | email: line 1 the address, line 2 an app password |
+| `~/.telegram_bot` | Telegram bot token |
+| `~/.nas_pass` | password of the DSM account that reads a Synology NAS |
+| `~/.ntfy_url` | ntfy topic address (added on the Messaging page) |
+| `~/.discord_webhook`, `~/.slack_webhook` | webhook URL (added on the Messaging page) |
+| `~/.webhook_url` | any address that takes a POST with JSON (added on the Messaging page) |
+
+### Your own actions
+
+Actions live in `~/.config/backroom/actions.toml`:
+
+```toml
+[actions.disk-space]
+name = "Disk space"
+icon = "disk"
+about = "How full each filesystem is. Read-only."
+group = "Look"
+words = ["disk", "space", "full"]     # for search
+for = "Finding a full disk"
+risk = "look"                         # look, change or power; the last two ask first
+timeout_s = 90
+cmd = ["/bin/df", "-h"]               # an argument list, never a shell
+```
+
+### Your own health check
+
+Set `[health] log` to a file that your daily check appends to. One line `<ISO time> problems=N`, followed by one
+line per problem. Today shows them, and says so when the check stops running.
+
+## Security
+
+**Treat the Backroom password like the password of the user it runs as.** Whoever has it can edit Claude's
+instructions and permissions, run scheduled commands, chat with Claude and use a shell on the Terminal page. If
+that user has passwordless sudo, or SSH access as root to other machines, so does whoever has the password.
+
+- Keep it on your own network. Do not publish it on the internet. The one supported way in from outside is a
+  tunnel that authenticates you first (`[server] public` and `tunnel_ip`, with Cloudflare Access). The Terminal
+  is refused under that public name.
+- HTTPS only, with a self-signed certificate. Sign-ins are rate limited.
+- Hiding secrets in shown files is best effort: it removes listed key values and token-shaped strings. A secret
+  pasted into a chat in another form can still show.
+- Provided as is, without warranty. See the licence.
+
+To change the password, write a new one (8 characters or more) into `~/.config/backroom/password`, or use
+Settings → Account. Forgotten: delete `~/.config/backroom/auth.json`, run `python3 backroom.py init`, restart.
+
+## Development
+
+```bash
+python3 -m unittest
+```
+
+The tests use a throwaway home folder. The page is the files in `web/`; a new script or style must be listed in
+`WEB_FILES` in `backroom.py`.
+
+## Licence
+
+[GNU Affero General Public License v3.0](LICENSE). If you change Backroom and let others use it over a network,
+you must offer them your source.
+
+Copyright (C) 2026 vespassassina

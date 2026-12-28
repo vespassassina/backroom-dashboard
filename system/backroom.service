@@ -1,0 +1,23 @@
+[Unit]
+Description=Backroom: a small web dashboard for your home lab and Claude Code
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+# Read the journal; read and write the user's crontab.
+SupplementaryGroups=systemd-journal crontab
+ExecStartPre=/usr/bin/python3 @APP@/backroom.py init
+ExecStart=/usr/bin/python3 @APP@/backroom.py serve
+Restart=on-failure
+# No sudo from inside the app, even if the user has it.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=@HOME@ /tmp /var/spool/cron/crontabs
+# Resumed sessions run in tmux: shared /tmp to attach, and they outlive a restart.
+PrivateTmp=false
+KillMode=process
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Root side of the service buttons in Backroom. Installed root-owned in /usr/local/lib/backroom.
+# One line in ("stop cron"), one line out ("ok" or what went wrong). Anything else is refused.
+read -r action unit extra || exit 0
+refuse() { echo "Refused: $1"; exit 0; }
+[ -z "$extra" ] || refuse "one action and one service"
+case "$action" in start|stop|enable|disable) ;; *) refuse "unknown action" ;; esac
+case "$unit" in
+  cron|ssh) ;;   # add the services you list under [server] in config.toml
+  *) refuse "unknown service" ;;
+esac
+units="$unit.service"
+[ "$unit" = ssh ] && units="ssh.socket ssh.service"   # the socket alone would start it again
+logger -t backroom-control "$action $unit"
+if out=$(systemctl "$action" $units 2>&1 </dev/null); then echo ok; else echo "Failed: $out" | head -c 400; fi

@@ -1,0 +1,11 @@
+[Unit]
+Description=Backroom service buttons: start, stop or autostart one listed service
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/bin/sh /usr/local/lib/backroom/backroom-control
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=60
+RuntimeMaxSec=60

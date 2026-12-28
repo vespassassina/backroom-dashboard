@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cockpit</title>
+<style>
+:root{
+  --bg:#12141a; --panel:#1a1d25; --panel2:#21252f; --line:#2c313d;
+  --text:#e6e8ee; --dim:#8b93a5; --accent:#7aa2f7; --ok:#7bc47f;
+  --warn:#e0af68; --busy:#bb9af7; --cold:#5a6172;
+}
+@media (prefers-color-scheme: light){
+  :root{--bg:#f6f7f9;--panel:#fff;--panel2:#eef0f4;--line:#dfe3ea;
+        --text:#1a1d25;--dim:#68708a;--cold:#9aa2b4;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:baseline;gap:16px;padding:18px 24px;
+  border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0;letter-spacing:.5px}
+.meta{color:var(--dim);font-size:12px}
+button{font:inherit;color:var(--text);background:var(--panel2);
+  border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+main{padding:20px 24px;display:grid;gap:14px;
+  grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  padding:14px 16px;cursor:pointer}
+.card:hover{border-color:var(--accent)}
+.card h2{font-size:15px;margin:0 0 2px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+.running .dot{background:var(--busy)} .open .dot{background:var(--accent)}
+.active .dot{background:var(--ok)} .cold .dot{background:var(--cold)}
+.sub{color:var(--dim);font-size:12px}
+.bar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;background:var(--ok)}
+.tag{display:inline-block;background:var(--panel2);border-radius:4px;
+  padding:1px 6px;font-size:11px;color:var(--dim);margin:2px 4px 0 0}
+.tag.stale{color:var(--warn)}
+.spark{display:flex;align-items:flex-end;gap:2px;height:26px;margin-top:10px}
+.spark i{flex:1;background:var(--accent);opacity:.65;min-height:1px;border-radius:1px}
+.spark i.over{background:var(--warn);opacity:1}
+.over-cap{color:var(--warn)}
+.next{margin-top:8px;font-size:13px}
+.next b{color:var(--dim);font-weight:400}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);
+  border-radius:12px;padding:0;width:min(860px,94vw);max-height:88vh}
+dialog::backdrop{background:#0008}
+.dhead{display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:16px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;
+  background:var(--panel)}
+.dbody{padding:16px 20px;overflow:auto;max-height:calc(88vh - 62px)}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);
+  margin:20px 0 8px}
+h3:first-child{margin-top:0}
+ul.tasks{list-style:none;margin:0;padding:0}
+ul.tasks li{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;
+  border:1px solid transparent;border-radius:6px}
+ul.tasks li:hover{background:var(--panel2)}
+ul.tasks li.drag{opacity:.4} ul.tasks li.over{border-color:var(--accent)}
+.grip{cursor:grab;color:var(--dim);user-select:none}
+.done .ttitle{text-decoration:line-through;color:var(--dim)}
+.detail{color:var(--dim);font-size:12px;white-space:pre-wrap;margin-top:2px}
+.sess{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+pre{background:var(--panel2);padding:10px;border-radius:6px;overflow:auto;
+  max-height:320px;font-size:12px;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:left;padding:3px 8px 3px 0;color:var(--text)}
+th{color:var(--dim);font-weight:400}
+.empty{color:var(--dim);font-style:italic}
+</style>
+</head>
+<body>
+<header>
+  <h1>COCKPIT</h1>
+  <span class="meta" id="summary"></span>
+  <span style="flex:1"></span>
+  <button id="refresh">Refresh</button>
+</header>
+<main id="grid"></main>
+<dialog id="drawer"><div class="dhead"><h2 id="dtitle"></h2>
+  <button onclick="drawer.close()">Close</button></div>
+  <div class="dbody" id="dbody"></div></dialog>
+
+<script>
+const STATIC = /*DATA*/null;      // filled in by `cockpit.py build`
+let DATA = null;
+const $ = (s,r=document)=>r.querySelector(s);
+const el = (t,c,x)=>{const e=document.createElement(t); if(c)e.className=c;
+  if(x!==undefined)e.textContent=x; return e;};
+const money = n => '$' + (n<10 ? n.toFixed(2) : Math.round(n));
+const ago = ts => {
+  if(!ts) return 'never';
+  const s = DATA.now - ts;
+  if(s<3600) return Math.round(s/60)+' min ago';
+  if(s<86400) return Math.round(s/3600)+' h ago';
+  return Math.round(s/86400)+' d ago';
+};
+
+async function load(){
+  if(STATIC){ DATA = STATIC; return render(); }
+  const r = await fetch('/api/data');
+  DATA = await r.json();
+  render();
+}
+
+function render(){
+  $('#summary').textContent =
+    `${DATA.totals.projects} projects · ${DATA.totals.live} sessions open · `
+    + `${money(DATA.totals.cost_7d)} last 7 days · ${money(DATA.totals.cost)} total · `
+    + `built ${DATA.generated.slice(0,16).replace('T',' ')}`;
+  const g = $('#grid'); g.innerHTML='';
+  DATA.projects.forEach((p,i)=>{
+    const c = el('div','card '+p.status);
+    c.onclick = ()=>openProject(i);
+    const h = el('div','row');
+    const t = el('h2'); t.append(el('span','dot'), document.createTextNode(p.name));
+    const spend = el('span','sub'+(p.today > p.cap ? ' over-cap':''),
+      money(p.cost_7d)+' / 7d');
+    spend.title = `${money(p.today)} today, cap ${money(p.cap)}`;
+    h.append(t, spend);
+    c.append(h);
+    c.append(el('div','sub', `${p.branch||'no git'}${p.dirty?' *':''} · ${ago(p.last_activity)}`));
+    const total = p.open_count + p.done_count;
+    if(total){
+      const b = el('div','bar'); const f = el('i');
+      f.style.width = (100*p.done_count/total)+'%'; b.append(f); c.append(b);
+      c.append(el('div','sub', `${p.done_count} done · ${p.open_count} to go`));
+    } else c.append(el('div','sub','no task list'));
+    if(p.next){ const n = el('div','next');
+      n.append(el('b',null,'next: '), document.createTextNode(p.next)); c.append(n); }
+    if(p.daily && p.daily.some(d=>d.cost)){
+      const sp = el('div','spark');
+      const top = Math.max(...p.daily.map(d=>d.cost), p.cap);
+      p.daily.forEach(d=>{
+        const b = el('i'); b.style.height = Math.max(1, 26*d.cost/top)+'px';
+        if(d.cost > p.cap) b.className = 'over';
+        b.title = `${d.day}: ${money(d.cost)}`;
+        sp.append(b);
+      });
+      c.append(sp);
+    }
+    const stale = p.docs.filter(d=>d.stale);
+    const bar = el('div');
+    Object.keys(p.models).forEach(m=>bar.append(el('span','tag',m.replace('claude-',''))));
+    if(stale.length) bar.append(el('span','tag stale', stale.length+' stale docs'));
+    c.append(bar);
+    g.append(c);
+  });
+  if(DATA.unassigned.length){
+    const c = el('div','card cold');
+    c.append(el('h2',null,'Unassigned sessions'));
+    DATA.unassigned.slice(0,6).forEach(u=>c.append(el('div','sub', u.cwd)));
+    c.onclick = ()=>{};
+    g.append(c);
+  }
+}
+
+function openProject(i){
+  const p = DATA.projects[i];
+  $('#dtitle').textContent = p.name;
+  const b = $('#dbody'); b.innerHTML='';
+
+  b.append(el('h3',null,'Status'));
+  const tbl = el('table');
+  [['Path',p.path],['Branch',(p.branch||'-')+(p.dirty?'  (uncommitted changes)':'')],
+   ['Last commit',p.last_commit||'-'],['Last session',ago(p.last_activity)],
+   ['Cost',`${money(p.cost)} total, ${money(p.cost_7d)} in 7 days, `
+      + `${money(p.today)} today (cap ${money(p.cap)})`],
+   ['Next',p.next||'-']].forEach(([k,v])=>{
+    const tr=el('tr'); tr.append(el('th',null,k), el('td',null,v)); tbl.append(tr);});
+  b.append(tbl);
+
+  b.append(el('h3',null,`Tasks — ${p.open_count} open, ${p.done_count} done`));
+  b.append(taskList(p));
+
+  b.append(el('h3',null,'Roadmap'));
+  if(p.roadmap.length){ const ul=el('ul'); p.roadmap.forEach(r=>ul.append(el('li',null,r)));
+    b.append(ul); } else b.append(el('div','empty','no docs/ROADMAP.md checkboxes'));
+
+  b.append(el('h3',null,'Model usage'));
+  const mt = el('table'); const hr = el('tr');
+  ['Model','Calls','Tokens','Cost'].forEach(h=>hr.append(el('th',null,h))); mt.append(hr);
+  Object.entries(p.models).sort((a,b)=>b[1].cost-a[1].cost).forEach(([m,v])=>{
+    const tr=el('tr');
+    tr.append(el('td',null,m), el('td',null,v.calls),
+      el('td',null,(v.tokens/1000).toFixed(0)+'k'), el('td',null,money(v.cost)));
+    mt.append(tr);});
+  b.append(Object.keys(p.models).length?mt:el('div','empty','no recorded calls'));
+
+  b.append(el('h3',null,'Document freshness'));
+  const dt = el('div');
+  p.docs.forEach(d=>{const s=el('span','tag'+(d.stale?' stale':''),
+    `${d.name} · ${d.age_days}d`);
+    if(d.why) s.title = d.why;
+    dt.append(s);});
+  b.append(p.docs.length?dt:el('div','empty','no docs'));
+
+  b.append(el('h3',null,'Sessions'));
+  p.sessions.forEach(s=>b.append(sessionCard(s)));
+  if(!p.sessions.length) b.append(el('div','empty','no sessions in this directory'));
+
+  drawer.showModal();
+}
+
+function taskList(p){
+  if(!p.tasks.length){
+    const d = el('div','empty');
+    d.textContent = 'No docs/TASKS.md yet. ';
+    const btn = el('button',null,'Create one');
+    btn.onclick = async ()=>{ p.tasks=[{section:'Now',title:'First task',done:false,detail:''}];
+      await save(p); };
+    d.append(btn); return d;
+  }
+  const wrap = el('div');
+  const sections = [...new Set(p.tasks.map(t=>t.section||'Tasks'))];
+  sections.forEach(sec=>{
+    wrap.append(el('div','sub',sec));
+    const ul = el('ul','tasks');
+    p.tasks.forEach((t,idx)=>{
+      if((t.section||'Tasks')!==sec) return;
+      const li = el('li', t.done?'done':''); li.draggable = true; li.dataset.idx = idx;
+      const grip = el('span','grip','⠿');
+      const box = el('input'); box.type='checkbox'; box.checked=t.done;
+      box.onclick = e=>e.stopPropagation();
+      box.onchange = ()=>{ t.done = box.checked; save(p); };
+      const body = el('div'); body.style.flex='1';
+      body.append(el('div','ttitle', t.title));
+      if(t.detail) body.append(el('div','detail', t.detail));
+      body.onclick = ()=>{
+        const nt = prompt('Task', t.title); if(nt===null) return;
+        const nd = prompt('Detail', t.detail||''); if(nd===null) return;
+        t.title = nt; t.detail = nd; save(p);
+      };
+      li.append(grip, box, body);
+      li.ondragstart = e=>{ e.dataTransfer.setData('text/plain', idx); li.classList.add('drag'); };
+      li.ondragend = ()=>li.classList.remove('drag');
+      li.ondragover = e=>{ e.preventDefault(); li.classList.add('over'); };
+      li.ondragleave = ()=>li.classList.remove('over');
+      li.ondrop = e=>{ e.preventDefault(); li.classList.remove('over');
+        const from = +e.dataTransfer.getData('text/plain');
+        const moved = p.tasks.splice(from,1)[0];
+        moved.section = sec;
+        p.tasks.splice(+li.dataset.idx, 0, moved);
+        save(p); };
+      ul.append(li);
+    });
+    wrap.append(ul);
+  });
+  const add = el('button',null,'Add task');
+  add.onclick = ()=>{ const t = prompt('New task'); if(!t) return;
+    p.tasks.push({section:sections[0],title:t,done:false,detail:''}); save(p); };
+  wrap.append(add);
+  return wrap;
+}
+
+async function save(p){
+  if(STATIC){ alert('Static snapshot is read-only. Run `cockpit.py serve` to edit.'); return; }
+  const r = await fetch('/api/tasks',{method:'POST',headers:{'X-Backroom':'1'},
+    body: JSON.stringify({path:p.path, tasks:p.tasks})});
+  const j = await r.json();
+  if(j.error){ alert(j.error); return; }
+  p.open_count = p.tasks.filter(t=>!t.done).length;
+  p.done_count = p.tasks.length - p.open_count;
+  p.next = (p.tasks.find(t=>!t.done)||{}).title || '';
+  render(); openProject(DATA.projects.indexOf(p));
+}
+
+function sessionCard(s){
+  const d = el('div','sess');
+  const r = el('div','row');
+  r.append(el('b',null,s.title), el('span','sub', ago(s.last)));
+  d.append(r);
+  d.append(el('div','sub',
+    `${s.turns} turns · ${money(s.cost)} · ${(s.tokens/1000).toFixed(0)}k tokens · `
+    + `${s.models.map(m=>m.replace('claude-','')).join(', ')}`
+    + (s.live?` · ${s.live}`:'')));
+  if(s.last_prompt) d.append(el('div','detail', s.last_prompt.slice(0,200)));
+  const bar = el('div'); bar.style.marginTop='6px';
+  const open = el('button',null, s.live? 'Attach' : 'Resume');
+  open.onclick = async ()=>{
+    if(STATIC){ copy(`claude --resume ${s.id}`); return; }
+    const j = await (await fetch('/api/open',{method:'POST',headers:{'X-Backroom':'1'},
+      body:JSON.stringify({id:s.id})})).json();
+    if(j.error) return alert(j.error);
+    copy(j.ssh);
+    alert(`tmux session ${j.tmux} ${j.created?'started':'already running'}.\n\n`
+      + `Command copied:\n${j.ssh}`);
+  };
+  const view = el('button',null,'Transcript');
+  view.onclick = async ()=>{
+    const pre = el('pre','');
+    pre.textContent = 'loading…'; bar.after(pre);
+    const msgs = STATIC? [] : await (await fetch('/api/transcript/'+s.id)).json();
+    pre.textContent = msgs.length
+      ? msgs.map(m=>`[${m.role}] ${m.text}`).join('\n\n')
+      : 'no transcript (static snapshot)';
+  };
+  bar.append(open, document.createTextNode(' '), view);
+  d.append(bar);
+  return d;
+}
+
+function copy(text){
+  navigator.clipboard?.writeText(text).catch(()=>{});
+}
+
+$('#refresh').onclick = load;
+load();
+</script>
+</body>
+</html>

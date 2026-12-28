@@ -1,0 +1,12 @@
+[Unit]
+Description=Backroom service buttons: requests from the Backroom user
+
+[Socket]
+ListenStream=/run/backroom-control.sock
+SocketUser=@USER@
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

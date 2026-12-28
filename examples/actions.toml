@@ -1,0 +1,126 @@
+# Backroom actions: fixed commands the page and cron can run. Copy to ~/.config/backroom/actions.toml and add yours.
+#   risk: look (read-only), change (alters something), power (switches or wakes hardware)
+#   change and power need confirm on the page or --confirm on the command line.
+#   cmd: an argument list, never a shell. {input} is a whole element and takes one of the input values.
+#        {home} and {app} are replaced by the home folder and the Backroom folder.
+#   bad_if: a regex on the output that means something is wrong, even when the exit code is 0.
+
+[actions.disk-space]
+name = "Disk space"
+icon = "disk"
+about = "How full each filesystem on this machine is. Read-only."
+group = "Look"
+words = ["disk", "space", "full"]
+for = "Finding a full disk"
+risk = "look"
+timeout_s = 90
+cmd = ["/bin/df", "-h"]
+
+
+[actions.failed-services]
+name = "Failed services"
+icon = "log"
+about = "Services systemd reports as failed. Read-only."
+group = "Look"
+words = ["service", "systemd", "failed"]
+for = "Finding a service that stopped"
+risk = "look"
+timeout_s = 90
+cmd = ["/usr/bin/systemctl", "--failed", "--no-pager"]
+
+
+[actions.check-disks]
+name = "Check the disks"
+icon = "disk"
+about = "Pool health and fill, SMART result and root filesystem on every Proxmox node. Read-only."
+group = "Look"
+words = ["disk", "zpool", "smart", "space"]
+for = "Finding a failing or full disk"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "disks"]
+bad_if = "^PROBLEM"
+
+[actions.check-guests]
+name = "Check VMs and containers"
+icon = "box"
+about = "State of every Proxmox node, VM and LXC. Read-only."
+group = "Look"
+words = ["vm", "lxc", "proxmox", "cluster"]
+for = "Seeing what is running in Proxmox"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "guests"]
+bad_if = "^PROBLEM"
+
+[actions.check-docker]
+name = "Check Docker"
+icon = "container"
+about = "Every Docker container in the guests marked docker, with its status. Read-only."
+group = "Look"
+words = ["docker", "container", "unhealthy"]
+for = "Finding a stopped or unhealthy container"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "containers"]
+bad_if = "^PROBLEM"
+
+[actions.check-backups]
+name = "Check the backups"
+icon = "check"
+about = "The last backup jobs on the first Proxmox node, from its task log. Read-only."
+group = "Look"
+words = ["backup", "vzdump", "nightly"]
+for = "Confirming last night's backup ran"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "backups"]
+bad_if = "^PROBLEM"
+
+[actions.check-updates]
+name = "List OS updates"
+icon = "restart"
+about = "Packages that can be updated on the Proxmox nodes. Installs nothing. Read-only."
+group = "Look"
+words = ["update", "upgrade", "apt", "packages"]
+for = "Seeing what an upgrade would change"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "updates"]
+bad_if = "^PROBLEM"
+
+[actions.check-batteries]
+name = "Low batteries"
+icon = "radio"
+about = "Home Assistant battery sensors under 20 %. Read-only."
+group = "Look"
+words = ["battery", "sensor", "low"]
+for = "Knowing which batteries to buy"
+risk = "look"
+timeout_s = 90
+cmd = ["{app}/checks.py", "batteries"]
+bad_if = "^PROBLEM"
+
+# For a Windows PC with Ollama, set [models] in config.toml, then uncomment and list your models.
+# [actions.unload-models]
+# name = "Free the GPU"
+# icon = "radio"
+# about = "Unloads the models Ollama holds in GPU memory."
+# group = "Power"
+# words = ["gpu", "ollama", "model", "unload"]
+# for = "Freeing the GPU"
+# risk = "change"
+# timeout_s = 90
+# cmd = ["/usr/bin/python3", "{app}/machines.py", "unload-models"]
+#
+# [actions.switch-model]
+# name = "Switch model"
+# icon = "assist"
+# about = "Unloads what Ollama holds and loads the chosen model for an hour."
+# group = "Change"
+# words = ["model", "llm", "load", "ollama"]
+# for = "Managing local models"
+# risk = "change"
+# timeout_s = 330
+# cmd = ["/usr/bin/python3", "{app}/machines.py", "switch-model", "{input}"]
+# input = { values = ["your-model:tag"] }
