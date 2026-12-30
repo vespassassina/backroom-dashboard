@@ -652,10 +652,10 @@ def control_service(name, action):
         raise Bad(answer or "The service helper gave no answer.", 502)
 
 
-def action_call(fn, *args):
+def action_call(fn, *args, **fields):
     """Runner refusals become HTTP errors; the message is the one the page shows."""
     try:
-        return fn(*args)
+        return fn(*args, **fields)
     except actions.Refused as e:
         raise Bad(str(e), e.code)
     except actions.CatalogueError as e:

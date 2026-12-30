@@ -703,6 +703,15 @@ class Backroom(unittest.TestCase):
         for rel in (".codex/config.toml", ".gemini/settings.json"):   # these can hold tokens
             self.assertEqual(self.ask(f"/api/file?path={rel}")[0], 404, rel)
 
+    def test_services_can_be_added_edited_and_removed(self):
+        new = {"name": "Pet", "url": "http://docker2.home:8095/", "group": "Apps", "note": "a pet", "runs_in": "docker2"}
+        self.assertEqual(self.ask("/api/services/add", new)[0], 200)
+        self.assertEqual(self.ask("/api/services/edit", {"service": "Pet", "note": "still a pet"})[0], 200)
+        listed = {s["name"]: s for s in json.loads(self.ask("/api/services")[1])}
+        self.assertEqual((listed["Pet"]["url"], listed["Pet"]["note"]), (new["url"], "still a pet"))
+        self.assertEqual(self.ask("/api/services/add", new)[0], 400)   # the name is taken: refused, with a reason
+        self.assertEqual(self.ask("/api/services/remove", {"name": "Pet"})[0], 200)
+
     def test_note(self):
         self.assertEqual(self.ask("/api/note", {"text": "first"})[0], 200)
         self.assertEqual(self.ask("/api/note", {"text": "second"})[0], 200)
