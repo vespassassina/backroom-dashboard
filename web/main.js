@@ -110,12 +110,33 @@ async function sync() {
   const y = scrollY; await show(view); scrollTo(0, y);
 }
 
+// How the two halves talk, for whoever uses this page. Keep it true when chat.py, tools.py or mcp.py change.
+function helpSheet() {
+  const part = (title, ...items) => [h('h3', {}, title), h('ul', {}, items.map(i => h('li', {}, i)))];
+  sheet('Backroom and Claude',
+    h('p', {}, 'Backroom runs the Claude Code command line on this box, and Claude calls back into Backroom through MCP tools. ' +
+      'No API key: it uses the sign-in Claude Code already has, so usage counts against your plan.'),
+    part('Backroom calls Claude Code',
+      'Chat: each message starts one Claude Code run. A follow-up resumes the same session, so the history stays with Claude Code.',
+      'The model, effort and permission mode you pick apply to that run. Claude is told which page you are looking at.',
+      'To do review: the nightly job, if you set it up, asks a small model for suggestions. It has no tools.'),
+    part('Claude calls Backroom',
+      'From the chat, its tools do what the page does: jobs, services, machines, to-dos, files, logs, and switching the page you see.',
+      'Changes such as running an action, saving a job or stopping a service wait for your Allow. So does anything your Claude Code settings do not already allow.',
+      'The chat cannot read secret values, change its own permissions or press Enter in your terminal.',
+      `Claude Code elsewhere on your home network can connect to ${location.origin}/mcp with a token, to read projects, report progress and add to-dos.`),
+    part('Shared files',
+      'Backroom reads and edits Claude Code\'s own history, CLAUDE.md, memory, skills and settings, so a session started in a terminal shows up here too.'))
+    .classList.add('help');
+}
+
 function start() {
   nav.hidden = false; document.body.className = solo ? 'solo' : '';
   put(nav, h('div', {class: 'brand'}, logo(), h('span', {'data-title': ''}, title())),
     ...GROUPS.map(g => h('button', {type: 'button', 'data-view': g.name, onclick: () => show(g.pages[0])}, icon(g.icon), h('span', {}, g.name),
       g.name == 'Today' ? h('span', {class: 'count', 'data-count': '', hidden: true}) : null)),
     h('div', {class: 'space'}),
+    h('button', {type: 'button', onclick: helpSheet}, icon('help'), h('span', {}, 'Help')),
     themeButton());
   panel(localStorage.panel != '0' && (localStorage.panel == '1' || innerWidth > 1100));
   show(view);

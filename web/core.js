@@ -27,6 +27,7 @@ function h(tag, props, ...kids) {
 const put = (el, ...kids) => el.replaceChildren(...kids.flat(9).filter(x => x != null && x !== false));
 
 const PATHS = {
+  help: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4M12 16.5v.2',
   today: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5', action: 'M13 3 5 14h6l-1 7 8-11h-6z', auto: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2',
   lab: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h4M12 17h4', assist: 'M5 5h14v11h-7l-4 4v-4H5zM9 10h.01M12 10h.01M15 10h.01',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',

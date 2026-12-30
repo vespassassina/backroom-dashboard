@@ -180,6 +180,7 @@ textarea.editor{min-height:60vh}
 .confirm{border:1px solid var(--warn);border-radius:12px;padding:12px;margin:10px 0}
 .sheet{width:min(640px,calc(100vw - 24px));max-height:calc(100vh - 24px);border:1px solid var(--line);border-radius:18px;padding:0;background:var(--card);color:var(--ink);box-shadow:0 16px 48px #0000002e}
 .sheet::backdrop{background:#0008}
+.help p,.help ul{margin:0}.help h3{margin:6px 0 0}.help ul{padding-left:20px}.help li+li{margin-top:4px}
 .sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 0 20px}
 .sheet-head h2{margin:0}
 .sheet-body{padding:12px 20px 22px;display:grid;gap:12px;overflow:auto;max-height:calc(100vh - 90px)}
