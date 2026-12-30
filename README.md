@@ -57,8 +57,8 @@ page grows the matching tiles. What you do not configure is not shown.
   on the latest commit shows as its version.
 - Your own **tags**: add them to a project, filter by them, rename or delete them in one list.
 - Spec, Design, Plan and Build buttons start an agent on the project.
-- An **MCP server** (`/mcp`) lets agents on other machines report status and tasks. See
-  [docs/AGENT-PROMPT.md](docs/AGENT-PROMPT.md).
+- An **MCP server** (`/mcp`) lets agents on other machines report status and tasks: Claude Code, and in principle
+  Codex CLI or Gemini CLI (not tested). See [docs/AGENT-PROMPT.md](docs/AGENT-PROMPT.md).
 
 ![The Projects page](docs/screenshots/projects.png)
 
@@ -96,7 +96,8 @@ page grows the matching tiles. What you do not configure is not shown.
 
 ### Claude's configuration
 
-- Instruction files, memory, skills, permissions (with presets), MCP servers.
+- Instruction files, memory, skills, permissions (with presets), MCP servers. `AGENTS.md` (Codex) and `GEMINI.md`
+  files are listed with the instructions; the chat and everything else here works with Claude Code only.
 - **Scheduled jobs**: the crontab, with a wizard to add, edit, pause and delete jobs, and the run history.
 - **System**: start, stop and autostart of the services you list.
 - **Keys**: add and replace API keys. Values are never shown.

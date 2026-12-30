@@ -691,6 +691,18 @@ class Backroom(unittest.TestCase):
         self.assertEqual(self.ask("/api/file/save",
                                   {"path": ".claude/settings.json", "text": "{", "version": s})[0], 400)
 
+    def test_other_agents_instructions_are_listed_but_not_their_settings(self):
+        os.makedirs(f"{tmp}/.codex", exist_ok=True)
+        os.makedirs(f"{tmp}/.gemini", exist_ok=True)
+        for rel in (".codex/AGENTS.md", ".codex/config.toml", ".gemini/GEMINI.md", ".gemini/settings.json"):
+            with open(f"{tmp}/{rel}", "w") as f:
+                f.write("x\n")
+        listed = {f["path"]: f["group"] for f in json.loads(self.ask("/api/files")[1])}
+        for rel in (".codex/AGENTS.md", ".gemini/GEMINI.md"):
+            self.assertEqual(listed.get(rel), "Instructions", rel)
+        for rel in (".codex/config.toml", ".gemini/settings.json"):   # these can hold tokens
+            self.assertEqual(self.ask(f"/api/file?path={rel}")[0], 404, rel)
+
     def test_note(self):
         self.assertEqual(self.ask("/api/note", {"text": "first"})[0], 200)
         self.assertEqual(self.ask("/api/note", {"text": "second"})[0], 200)

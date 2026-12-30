@@ -71,7 +71,7 @@ const ABOUT = {
   GitHub: 'The link to your GitHub account through the gh tool. It turns your repositories into project cards with their plans, pull requests and releases.',
   Keys: 'Secret files on this machine, such as API tokens, that your scripts and Claude read. Add or replace them here; a saved value is never shown again.',
   Messaging: 'The channels Backroom uses to reach you: phone, Telegram or this browser. Alerts and finished runs are sent through the ones set up here.',
-  Files: 'The instruction, memory and settings files Claude reads on this machine. Read and edit them here; earlier versions are kept when you save.',
+  Files: 'The instruction, memory and settings files Claude reads on this machine, and AGENTS.md or GEMINI.md when there are any. Read and edit them here; earlier versions are kept when you save.',
   Appearance: 'The title, icon, theme and colours of Backroom. Changes apply to everyone who opens this copy.',
   Account: 'The one sign-in for these pages. Change the username or password here, or sign out; changing them ends other sign-ins.',
 };

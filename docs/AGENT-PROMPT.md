@@ -50,6 +50,40 @@ Windows (PowerShell):
 claude mcp add --transport http --scope user backroom {url}/mcp --header "Authorization: Bearer $((Get-Content "$HOME\.config\backroom\mcp-token" -Raw).Trim())"
 ```
 
+### Codex CLI and Gemini CLI
+
+Backroom's MCP server is not tied to Claude Code. These follow the two tools' documentation and are **not tested
+with Backroom**. Step 2 is for Claude Code only; do step 1, then this.
+
+Codex: add to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.backroom]
+url = "{url}/mcp"
+bearer_token_env_var = "BACKROOM_MCP_TOKEN"
+```
+
+Put these two lines in your shell profile, with your own home folder:
+
+```bash
+export BACKROOM_MCP_TOKEN="$(cat ~/.config/backroom/mcp-token)"
+export CODEX_CA_CERTIFICATE="$HOME/.config/backroom/cert.pem"
+```
+
+Gemini CLI: this stores the token in Gemini's user settings file.
+
+```bash
+gemini mcp add --transport http --scope user -H "Authorization: Bearer $(cat ~/.config/backroom/mcp-token)" backroom {url}/mcp
+```
+
+Gemini CLI runs on Node, so put this in your shell profile to trust the certificate:
+
+```bash
+export NODE_EXTRA_CA_CERTS="$HOME/.config/backroom/cert.pem"
+```
+
+In step 5, the instructions go in `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md`.
+
 ## 4. Check
 
 ```bash

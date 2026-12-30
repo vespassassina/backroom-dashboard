@@ -92,11 +92,13 @@ RESERVED = {".claude.json", ".bashrc", ".profile", ".bash_logout", ".bash_histor
 NOTES = config.notes()
 # (label, glob relative to HOME, may create new, may delete)
 FILE_GROUPS = [
-    ("Instructions", ["CLAUDE.md", ".claude/CLAUDE.md"], False, False),
+    ("Instructions", ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".codex/AGENTS.md", "GEMINI.md", ".gemini/GEMINI.md"],
+     False, False),
     ("Memory", [".claude/projects/*/memory/*.md"], True, True),
     ("Skills", [".claude/skills/*/*.md"], True, True),
     ("Settings", [".claude/settings.json"], False, False),
-    ("Project docs", ["projects/*/CLAUDE.md", "projects/*/README.md", "projects/*/docs/*.md"], False, False),
+    ("Project docs", ["projects/*/CLAUDE.md", "projects/*/AGENTS.md", "projects/*/GEMINI.md", "projects/*/README.md",
+                      "projects/*/docs/*.md"], False, False),
     ("Home lab notes", [f"{NOTES}/*.md", f"{NOTES}/docs/*.md"], False, False),
     ("Reports (newest first)", [f"{NOTES}/reports/*.md"], False, False),
 ]
