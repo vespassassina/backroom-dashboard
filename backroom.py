@@ -52,6 +52,7 @@ import today
 import todo
 import term
 import trends
+import updates
 import services
 import lab_assets
 import projects
@@ -1700,6 +1701,7 @@ class Handler(BaseHTTPRequestHandler):
         get = {
             "/api/overview": overview,
             "/api/system": system_info,
+            "/api/updates": updates.kept,
             "/api/github": github.status,
             "/api/keys": list_keys,
             "/api/files": lambda: [{"path": os.path.relpath(p, os.path.realpath(HOME)), "group": g}
@@ -1834,6 +1836,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/project/pin": lambda: action_call(projects.set_pin, b["name"], b["path"], b["on"] is True),
             "/api/project/add": lambda: action_call(projects.add, b["name"], b.get("about", "")),
             "/api/today/snooze": lambda: action_call(today.snooze, b["id"], b["days"]),
+            "/api/updates/check": updates.check,
             "/api/alerts/snooze": lambda: action_call(alerts.snooze, b["id"], b["days"]),
             "/api/notify/chat": lambda: send_call(notify.use_telegram_chat, int(b["id"])),
             "/api/notify/test": lambda: send_call(notify.send_one, b["channel"], "Backroom: test",

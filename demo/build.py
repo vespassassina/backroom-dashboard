@@ -314,6 +314,7 @@ def answers():
         data["trends/series?name=" + t["series"]] = get("trends/series", name=t["series"])
     for source in data["logs"]:
         data["log?source=" + source] = {"text": "".join(f"{line}\n" for line in reversed(RECENT)), "lines": RECENT}
+    data["updates"] = {"state": "current", "repo": REPO, "link": REPO, "latest": "", "folder": "/home/you/backroom"}
     data["system"] = {"lan": "https://backroom.lan:8790", "public": "", "names": "DNS:backroom.lan",
                       "expires": "2027-12-01", "folder": "/home/demo/.config/backroom",
                       "guide": "In your own copy, this is the text you give your agent so it can use Backroom."}

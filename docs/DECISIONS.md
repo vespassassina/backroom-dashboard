@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-30: update check, no self-update
+
+Backroom compares the public repository's `main` with its own history, so only a clone can be behind. It never
+updates itself: `docs/UPDATE.md` tells Claude how, fast-forward only, tests before the restart.
+
 ## 2026-12-30: a setup guide written for agents
 
 `docs/AGENT-SETUP.md` takes Claude from a clean machine to a checked sign-in in one run. It is run from the cloned

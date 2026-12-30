@@ -662,14 +662,25 @@ function agentGuide(text) {
   const body = markdown(text.replace(/^# .*\n/, '')).map(x => x.tagName == 'PRE' ? [x, h('div', {class: 'btns'}, copy(x.textContent))] : x);
   sheet('Connect an agent', body).classList.add('wide');
 }
+function updateCard(u, card) {
+  const said = {behind: 'A newer version is in the public repository.', current: 'This copy is up to date.',
+    own: 'This copy is not a clone of the public repository, so there is nothing to compare it with.',
+    unknown: 'GitHub did not answer, so it is not known whether there is a newer version.'}[u.state];
+  return card('Updates', said, [
+    u.state == 'behind' ? btn('Update with Claude', () => askClaude(`Update Backroom: follow ${u.folder}/docs/UPDATE.md.`), 'go', 'assist') : null,
+    btn('Check now', async () => { await api('updates/check', {}); await show('System') })],
+    [['Public repository', h('a', {href: u.link, target: '_blank', rel: 'noopener noreferrer'}, u.state == 'behind' ? 'See what changed' : u.repo)],
+      ...(u.latest ? [['Latest version', u.latest]] : [])]);
+}
 views.System = async () => {
-  const [s, d] = await Promise.all([api('system'), api('jobs')]);
+  const [s, d, u] = await Promise.all([api('system'), api('jobs'), api('updates')]);
   const card = (title, about, buttons, rows) => h('div', {class: 'card'}, cardHead(title, buttons), h('p', {class: 'blurb'}, about),
     rows.length ? h('div', {class: 'scroll'}, h('table', {class: 'facts'}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))))
       : h('p', {class: 'dim'}, 'None.'));
   const to = (page, cls) => btn(page, () => show(page), cls);
   const own = d.jobs.filter(j => /\/(backroom|actions|todo|projects|notify)\.py\b/.test(j.command));
   return [
+    updateCard(u, card),
     card('Agents (MCP)', 'AI agents, such as Claude Code, can connect to Backroom over MCP. They can then read your projects, to-dos and lab state, and act on them.', [btn('How to connect an agent', () => agentGuide(s.guide), 'go'), to('MCP servers')],
       [['Address', s.lan + '/mcp'], ['Token file', s.folder + '/mcp-token (never shown here)'], ['Reach', 'Home network only']]),
     card('Access', 'Where these pages can be opened from and how the connection is secured. Sign-in is set under Account, what Claude may do under Permissions.', [to('Account', 'go'), to('Permissions')], [['At home', s.lan], ['Outside', s.public ? s.public + ' (Cloudflare Access)' : 'not set up'],

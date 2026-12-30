@@ -138,6 +138,11 @@ function start() {
     h('div', {class: 'space'}),
     h('button', {type: 'button', onclick: helpSheet}, icon('help'), h('span', {}, 'Help')),
     themeButton());
+  // In the menu only when there is something newer; the details are under Settings, System.
+  api('updates').then(u => {
+    if (u.state == 'behind') nav.querySelector('.space').after(
+      h('button', {type: 'button', onclick: () => show('System')}, icon('update'), h('span', {}, 'Update')));
+  }).catch(() => {});
   panel(localStorage.panel != '0' && (localStorage.panel == '1' || innerWidth > 1100));
   show(view);
   chatPanel(); startBadge();

@@ -70,6 +70,8 @@ SECRET = "s3cret-value-123456"
 APP = os.path.dirname(os.path.abspath(b.__file__))
 
 
+import updates
+
 class Backroom(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1030,6 +1032,32 @@ class TwoCertificates(unittest.TestCase):
                 server.start()
                 client.wrap_socket(left, server_hostname=host).close()   # raises if the wrong one answers
                 server.join()
+
+
+class Updates(unittest.TestCase):
+    """A local repository stands in for the public one: no network."""
+
+    def test_behind_current_own_and_unknown(self):
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as root:
+            public, copy = os.path.join(root, updates.NAME), os.path.join(root, "copy")
+            subprocess.run(["git", "init", "-q", "-b", "main", public], check=True)
+            git(public, "commit", "-q", "--allow-empty", "-m", "one")
+            subprocess.run(["git", "clone", "-q", public, copy], check=True, capture_output=True)
+            with mock.patch.object(updates, "REPO", public), mock.patch.object(updates, "APP", copy):
+                self.assertEqual(updates.read()["state"], "current")
+                git(public, "commit", "-q", "--allow-empty", "-m", "two")
+                found = updates.read()
+                self.assertEqual(found["state"], "behind")
+                self.assertIn("/compare/", found["link"])
+                git(copy, "pull", "-q", "--ff-only")
+                git(copy, "commit", "-q", "--allow-empty", "-m", "mine")   # ahead is not behind
+                self.assertEqual(updates.read()["state"], "current")
+                git(copy, "remote", "set-url", "origin", "https://example.invalid/other.git")
+                self.assertEqual(updates.read()["state"], "own")
+                with mock.patch.object(updates, "REPO", os.path.join(root, "nowhere")):
+                    self.assertEqual(updates.read()["state"], "unknown")
 
 
 class SystemPage(unittest.TestCase):

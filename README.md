@@ -288,6 +288,13 @@ your own network only.
 Set `[health] log` to a file that your daily check appends to. One line `<ISO time> problems=N`, followed by one
 line per problem. Today shows them, and says so when the check stops running.
 
+## Updates
+
+A clone of this repository checks, at most every few hours, whether `main` has moved (`git ls-remote` to GitHub;
+nothing about you or your machine is sent beyond that request). When it has, an **Update** entry appears in the
+menu. **Update with Claude**, under Settings, System, puts the request in the chat; Claude follows
+[docs/UPDATE.md](docs/UPDATE.md). Nothing updates by itself.
+
 ## Security
 
 **Treat the Backroom password like the password of the user it runs as.** Whoever has it can edit Claude's
