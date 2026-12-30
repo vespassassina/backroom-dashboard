@@ -664,19 +664,19 @@ function agentGuide(text) {
 }
 views.System = async () => {
   const [s, d] = await Promise.all([api('system'), api('jobs')]);
-  const card = (title, buttons, rows) => h('div', {class: 'card'}, cardHead(title, buttons),
+  const card = (title, about, buttons, rows) => h('div', {class: 'card'}, cardHead(title, buttons), h('p', {class: 'blurb'}, about),
     rows.length ? h('div', {class: 'scroll'}, h('table', {class: 'facts'}, rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))))
       : h('p', {class: 'dim'}, 'None.'));
   const to = (page, cls) => btn(page, () => show(page), cls);
   const own = d.jobs.filter(j => /\/(backroom|actions|todo|projects|notify)\.py\b/.test(j.command));
   return [
-    card('Agents (MCP)', [btn('How to connect an agent', () => agentGuide(s.guide), 'go'), to('MCP servers')],
+    card('Agents (MCP)', 'AI agents, such as Claude Code, can connect to Backroom over MCP. They can then read your projects, to-dos and lab state, and act on them.', [btn('How to connect an agent', () => agentGuide(s.guide), 'go'), to('MCP servers')],
       [['Address', s.lan + '/mcp'], ['Token file', s.folder + '/mcp-token (never shown here)'], ['Reach', 'Home network only']]),
-    card('Access', [to('Account', 'go'), to('Permissions')], [['At home', s.lan], ['Outside', s.public ? s.public + ' (Cloudflare Access)' : 'not set up'],
+    card('Access', 'Where these pages can be opened from and how the connection is secured. Sign-in is set under Account, what Claude may do under Permissions.', [to('Account', 'go'), to('Permissions')], [['At home', s.lan], ['Outside', s.public ? s.public + ' (Cloudflare Access)' : 'not set up'],
       ['Certificate names', s.names || 'unknown'], ['Certificate expires', s.expires || 'unknown']]),
-    card('Nightly jobs', [to('Scheduled jobs', 'go')],
+    card('Nightly jobs', 'Backroom\'s own scheduled tasks, such as syncing projects and tidying data. They run by themselves; change them under Scheduled jobs.', [to('Scheduled jobs', 'go')],
       own.map(j => [j.when, j.command.match(/\/(\w+\.py(?: [a-z]+)?)/)?.[1] || j.command])),
-    card('Data', [to('Files', 'go'), to('Logs')],
+    card('Data', 'Everything Backroom keeps is in one folder on this machine. Back it up to keep your settings, projects and history.', [to('Files', 'go'), to('Logs')],
       [['Folder', s.folder], ['Holds', 'projects database, settings, sign-in and MCP token, backups, trash']]),
   ];
 };

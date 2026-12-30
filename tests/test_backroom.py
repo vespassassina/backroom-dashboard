@@ -104,6 +104,12 @@ class Backroom(unittest.TestCase):
         r = c.getresponse()
         return r.status, r.read().decode(), r.headers
 
+    def test_tag_routes_need_a_session_and_refuse_bad_input(self):
+        self.assertEqual(self.call("/api/project/tags", {"name": "x", "tags": []})[0], 401)
+        self.assertEqual(self.ask("/api/project/tags", {"name": "no-such", "tags": ["a"]})[0], 404)
+        self.assertEqual(self.ask("/api/project/tags", {"name": "no-such", "tags": "a"})[0], 400)
+        self.assertEqual(self.ask("/api/project/tag/rename", {"tag": "a", "to": "b"})[0], 200)
+
     def ask(self, path, body=None, **kw):
         status, text, _ = self.call(path, body, cookie=self.cookie, **kw)
         return status, text
@@ -1379,6 +1385,41 @@ class Projects(unittest.TestCase):
         self.assertTrue(P.get("demo")["hidden"])
         P.set_hidden("demo", False)
         self.assertFalse(P.get("demo").get("hidden"))
+
+    def test_your_tags_are_reused_renamed_and_survive_a_sync(self):
+        P.set_tags("demo", [" Home ", "home", "", "esp"])
+        P.set_tags("lone", ["HOME"])
+        self.assertEqual((P.get("demo")["tags"], P.get("lone")["tags"]), (["esp", "Home"], ["Home"]))
+        P.sync(repos=lambda: [self.REPO], folders=lambda: [], docs=lambda full: self.DOCS)
+        self.assertEqual(P.get("demo")["tags"], ["esp", "Home"])
+        P.rename_tag("home", "esp")   # onto another tag: they merge
+        self.assertEqual(P.get("demo")["tags"], ["esp"])
+        P.rename_tag("ESP", "")
+        self.assertFalse(P.get("demo").get("tags"))
+        for bad in ("x", [1], ["a,b"], ["x" * 31], [str(i) for i in range(11)]):
+            with self.assertRaises(P.actions.Refused):
+                P.set_tags("demo", bad)
+
+    def test_the_tag_on_the_latest_commit_is_kept(self):
+        repo = dict(self.REPO, pushedAt="2026-02-01T00:00:00Z")
+        P.sync(repos=lambda: [repo], folders=lambda: [], docs=lambda full: (set(), {"@tag": "v1.2.0"}))
+        self.assertEqual(P.get("demo")["git_tag"], "v1.2.0")
+        P.sync(repos=lambda: [repo], folders=lambda: [], docs=self.fail)   # unchanged repository: not read again
+        self.assertEqual(P.get("demo")["git_tag"], "v1.2.0")
+
+    def test_tag_of_a_folder_and_of_a_repository(self):
+        folder = os.path.join(os.path.dirname(T.path()), "tagged")
+        shutil.rmtree(folder, ignore_errors=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", folder]
+        subprocess.run(["git", "init", "-q", folder], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        self.assertEqual(P.local_tag(folder), "")
+        subprocess.run(git + ["tag", "v1.9"], check=True)
+        subprocess.run(git + ["tag", "v1.10"], check=True)
+        self.assertEqual(P.local_tag(folder), "v1.10")
+        answers = {"repos/me/Demo/commits/HEAD": "abc\n", "repos/me/Demo/tags?per_page=100": "old v1\nabc v2\n"}
+        with mock.patch.object(P, "gh", lambda *args: answers[args[1]]):
+            self.assertEqual(P.github_tag("me/Demo"), "v2")
 
     def test_reports_and_edits_survive_a_sync(self):
         P.report("Demo", "blocked", "stuck", who="t")

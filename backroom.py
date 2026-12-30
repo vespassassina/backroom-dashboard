@@ -1827,6 +1827,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/project/task": lambda: action_call(projects.set_task, b["name"], b["task"], b["status"], "you"),
             "/api/project/favourite": lambda: action_call(projects.set_favourite, b["name"], b["on"] is True),
             "/api/project/hide": lambda: action_call(projects.set_hidden, b["name"], b["on"] is True),
+            "/api/project/tags": lambda: action_call(projects.set_tags, b["name"], b["tags"]),
+            "/api/project/tag/rename": lambda: action_call(projects.rename_tag, b["tag"], b["to"]),
             "/api/project/pin": lambda: action_call(projects.set_pin, b["name"], b["path"], b["on"] is True),
             "/api/project/add": lambda: action_call(projects.add, b["name"], b.get("about", "")),
             "/api/today/snooze": lambda: action_call(today.snooze, b["id"], b["days"]),

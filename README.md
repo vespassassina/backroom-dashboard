@@ -11,6 +11,9 @@ Backroom is a personal project. It is not made or endorsed by Anthropic.
 
 ![The Today page](docs/screenshots/today.png)
 
+**[Try the demo](https://vespassassina.github.io/backroom-dashboard/)** in your browser. The lab in it is invented, and
+nothing in it runs or is saved.
+
 *All screenshots show an invented lab.*
 
 ## What it does
@@ -49,7 +52,9 @@ page grows the matching tiles. What you do not configure is not shown.
 ### Projects
 
 - One card per repo on GitHub and per local folder: status, epics, sprints and tasks, a project map, files and
-  releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list.
+  releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list. A git tag
+  on the latest commit shows as its version.
+- Your own **tags**: add them to a project, filter by them, rename or delete them in one list.
 - Spec, Design, Plan and Build buttons start an agent on the project.
 - An **MCP server** (`/mcp`) lets agents on other machines report status and tasks. See
   [docs/AGENT-PROMPT.md](docs/AGENT-PROMPT.md).
@@ -73,6 +78,8 @@ page grows the matching tiles. What you do not configure is not shown.
 
 ![The Environment graph](docs/screenshots/environment.png)
 
+![The Machines page](docs/screenshots/machines.png)
+
 ![The Network map](docs/screenshots/network.png)
 
 ![The Services page](docs/screenshots/services.png)
@@ -92,6 +99,7 @@ page grows the matching tiles. What you do not configure is not shown.
 - **Scheduled jobs**: the crontab, with a wizard to add, edit, pause and delete jobs, and the run history.
 - **System**: start, stop and autostart of the services you list.
 - **Keys**: add and replace API keys. Values are never shown.
+- Every page of Settings starts with what it is for.
 - Changes keep the old version in a backup folder and are written to an audit log.
 
 ### Home and extras
@@ -293,6 +301,9 @@ python3 -m unittest
 
 The tests are in `tests/` and use a throwaway home folder. The page is the files in `web/`; a new script or style must be listed in
 `WEB_FILES` in `backroom.py`.
+
+The demo is one page that `python3 demo/build.py <folder>` makes: the real page files, with the answers of an
+invented lab built in. GitHub Pages publishes it on each push to `main`.
 
 ## Licence
 

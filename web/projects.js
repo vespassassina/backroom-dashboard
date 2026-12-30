@@ -1,5 +1,5 @@
 // Projects: every repo and folder, and one page for each: dashboard, tracker, map, files, chat. Data: projects.py.
-const PROJ = {show: 'active', owner: '', q: '', open: '', tab: '', find: '', favs: [],
+const PROJ = {show: 'active', owner: '', tag: '', q: '', open: '', tab: '', find: '', favs: [],
   layout: localStorage.getItem('projects.layout') || 'cards', sort: localStorage.getItem('projects.sort') || 'last update'};
 function openProject(name) { PROJ.open = name; PROJ.tab = ''; PROJ.find = ''; show('Projects') }
 const share = p => p.tasks_total ? p.tasks_done / p.tasks_total : -1;
@@ -22,6 +22,37 @@ const hideButton = (p, after) => btn(p.hidden ? 'Unhide' : 'Hide', async e => {
   try { say((await api('project/hide', {name: p.name, on: !p.hidden})).message || (p.hidden ? 'Shown again.' : 'Hidden.')); after() } catch (err) {}
 }, 'quiet hide');
 const day = iso => (iso || '').slice(0, 10);
+const tagsOf = list => [...new Set(list.flatMap(p => p.tags || []))].sort((a, b) => a.localeCompare(b));
+const tagChips = p => (p.tags || []).map(t => h('span', {class: 'pill tag'}, '#' + t));
+// One project's tags: tick the ones in use, or write new ones.
+function editTags(p, known, after) {
+  const have = new Set(p.tags || []);
+  const boxes = known.map(t => h('input', {type: 'checkbox', checked: have.has(t), value: t}));
+  const fresh = h('input', {placeholder: 'New tags, separated by commas', 'aria-label': 'New tags', autocapitalize: 'none'});
+  const d = sheet(`Tags of ${p.name}`, h('form', {class: 'keyform', onsubmit: async e => {
+    e.preventDefault();
+    const tags = [...boxes.filter(b => b.checked).map(b => b.value), ...fresh.value.split(',')];
+    try { say((await api('project/tags', {name: p.name, tags})).message || 'Tags saved.'); d.close(); after() } catch (err) {}
+  }}, known.length ? h('div', {class: 'taglist'}, known.map((t, i) => h('label', {}, boxes[i], ' ', t))) : null,
+    fresh, h('div', {class: 'btns'}, btn('Cancel', () => d.close()), h('button', {type: 'submit', class: 'btn go'}, 'Save'))));
+  fresh.focus();
+}
+// Every tag in use, to rename or remove everywhere.
+function manageTags(projects, after) {
+  const rename = async (tag, to) => {
+    try { say((await api('project/tag/rename', {tag, to})).message || 'Saved.'); d.close(); after() } catch (err) {}
+  };
+  const count = t => { const n = projects.filter(p => (p.tags || []).includes(t)).length; return n == 1 ? '1 project' : `${n} projects` };
+  const row = t => {
+    const name = h('input', {value: t, 'aria-label': `New name for ${t}`, maxLength: 30, required: true});
+    return h('form', {class: 'row tagrow', onsubmit: e => { e.preventDefault(); if (name.value.trim() != t) rename(t, name.value) }},
+      name, h('small', {class: 'dim'}, count(t)),
+      h('button', {type: 'submit', class: 'btn'}, 'Rename'),
+      btn('Delete', () => { if (confirm(`Remove the tag "${t}" from every project?`)) rename(t, '') }, 'del'));
+  };
+  const known = tagsOf(projects);
+  const d = sheet('Tags', known.length ? known.map(row) : h('p', {class: 'dim'}, 'No tags yet. Add one with the Tags button on a project.'));
+}
 const missing = p => Object.entries(p.has || {}).filter(([, v]) => !v).map(([k]) => k);
 const label = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 const STATE_PILL = {done: 'ok', blocked: 'bad', waiting: 'bad'};
@@ -271,8 +302,11 @@ views.Projects = async () => {
       e.stopPropagation();
       try { await api('project/favourite', {name: p.name, on: !p.favourite}); show('Projects') } catch (err) {}
     }}, p.favourite ? '★' : '☆');
+  const known = tagsOf(d.projects);
+  if (!known.includes(PROJ.tag)) PROJ.tag = '';
+  const tagButton = p => btn('Tags', e => { e.stopPropagation(); editTags(p, known, () => show('Projects')) }, 'quiet hide');
   const pills = p => [p.report ? pill(p.report.status, p.report.status == 'blocked' ? 'bad' : 'ok') : null,
-    pill(p.activity, p.activity == 'active' ? 'ok' : ''), !p.on_github ? pill('not on GitHub', 'bad') : null];
+    pill(p.activity, p.activity == 'active' ? 'ok' : ''), p.git_tag ? pill(p.git_tag, '') : null, !p.on_github ? pill('not on GitHub', 'bad') : null];
   const progress = p => h('div', {class: 'done'},
     h('div', {class: 'progress'}, h('i', {style: {width: p.tasks_total ? 100 * share(p) + '%' : '0'}})),
     h('small', {class: 'dim'}, p.tasks_total ? `${p.tasks_done}/${p.tasks_total}` : 'no tasks'));
@@ -284,15 +318,16 @@ views.Projects = async () => {
   const name = p => h('button', {type: 'button', class: 'pname', title: p.name}, p.name);
   const card = p => h('section', {class: 'pcard' + visClass(p), onclick: () => openIt(p.name)},
     h('header', {}, name(p), star(p)),
-    h('div', {class: 'ownline'}, ownerTag(p), hideButton(p, () => show('Projects'))),
+    h('div', {class: 'ownline'}, ownerTag(p), tagButton(p), hideButton(p, () => show('Projects'))),
     h('div', {class: 'pills'}, pills(p)),
+    p.tags?.length ? h('div', {class: 'tags'}, tagChips(p)) : null,
     h('p', {class: 'about'}, about(p)),
     h('small', {class: 'dim last'}, p.report ? `${when(p.report.at).slice(0, 10)}: ${p.report.summary}` : ''),
     progress(p),
     h('small', {class: 'dim facts', title: facts(p)}, facts(p)));
   const line = p => h('section', {class: 'pline' + visClass(p), onclick: () => openIt(p.name)},
     star(p), name(p), h('span', {class: 'dim about', title: about(p)}, about(p)),
-    h('div', {class: 'pills'}, pills(p)), progress(p), ownerTag(p), h('small', {class: 'dim date'}, PROJ.sort == 'created' ? (p.created ? when(p.created).slice(0, 10) : '') : changed(p)), hideButton(p, () => show('Projects')));
+    h('div', {class: 'pills'}, tagChips(p), pills(p)), progress(p), ownerTag(p), h('small', {class: 'dim date'}, PROJ.sort == 'created' ? (p.created ? when(p.created).slice(0, 10) : '') : changed(p)), h('div', {class: 'rowops'}, tagButton(p), hideButton(p, () => show('Projects'))));
   const FILTERS = {active: p => p.activity == 'active' || p.favourite, all: () => true, public: p => p.on_github && isPublic(p),
     private: p => p.on_github && !isPublic(p), blocked: p => p.report && p.report.status == 'blocked',
     'not on GitHub': p => !p.on_github || p.local.some(l => !l.linked), 'missing structure': p => p.activity != 'archived' && missing(p).length};
@@ -300,7 +335,8 @@ views.Projects = async () => {
   for (const [k, f] of Object.entries(FILTERS)) FILTERS[k] = p => !p.hidden && f(p);
   FILTERS.hidden = p => !!p.hidden;
   const draw = () => {
-    const found = d.projects.filter(p => FILTERS[PROJ.show](p) && (!PROJ.owner || p.owner == PROJ.owner) && `${p.name} ${p.about || ''} ${p.owner}`.toLowerCase().includes(PROJ.q.toLowerCase()))
+    const found = d.projects.filter(p => FILTERS[PROJ.show](p) && (!PROJ.owner || p.owner == PROJ.owner)
+      && (!PROJ.tag || (p.tags || []).includes(PROJ.tag)) && `${p.name} ${p.about || ''} ${p.owner} ${(p.tags || []).join(' ')}`.toLowerCase().includes(PROJ.q.toLowerCase()))
       .sort((a, b) => !!b.favourite - !!a.favourite || SORTS[PROJ.sort](a, b));
     const rows = PROJ.layout == 'rows';
     // Favourites are pinned in a grid of their own, above the rest.
@@ -320,6 +356,8 @@ views.Projects = async () => {
   if (!owners.includes(PROJ.owner)) PROJ.owner = '';
   const owner = h('select', {'aria-label': 'Owner', onchange: e => { PROJ.owner = e.target.value; draw() }},
     ['', ...owners].map(o => h('option', {value: o, selected: o == PROJ.owner}, o || 'all owners')));
+  const tag = h('select', {'aria-label': 'Tag', onchange: e => { PROJ.tag = e.target.value; draw() }},
+    ['', ...known].map(t => h('option', {value: t, selected: t == PROJ.tag}, t ? '#' + t : 'all tags')));
   const search = h('input', {placeholder: 'Filter projects', 'aria-label': 'Filter projects', class: 'grow', value: PROJ.q, oninput: e => { PROJ.q = e.target.value; draw() }});
   const add = () => {
     const name = h('input', {placeholder: 'Name, as on GitHub', 'aria-label': 'Name'}), about = h('input', {placeholder: 'What it is', 'aria-label': 'What it is'});
@@ -331,8 +369,8 @@ views.Projects = async () => {
   draw();
   return [
     h('div', {class: 'row'}, h('small', {class: 'dim grow'}, !s ? 'Not synced yet.' : `Synced ${when(s.at)}, ${s.projects} projects${s.errors.length ? `, ${s.errors.length} could not be read` : ''}.`),
-      btn('New project', add, ''), btn('Sync now', async () => { try { await api('projects/sync', {}); say('Syncing. Reload in a few minutes.') } catch (e) {} }, '', 'history')),
-    h('div', {class: 'row ptools'}, search, pick, owner, order, layouts),
+      btn('Manage tags', () => manageTags(d.projects, () => show('Projects')), ''), btn('New project', add, ''), btn('Sync now', async () => { try { await api('projects/sync', {}); say('Syncing. Reload in a few minutes.') } catch (e) {} }, '', 'history')),
+    h('div', {class: 'row ptools'}, search, pick, owner, tag, order, layouts),
     d.projects.some(p => p.on_github) ? null : h('div', {class: 'card'}, h('p', {}, 'No GitHub repositories yet. Connect GitHub to fill this page.'),
       h('div', {class: 'btns'}, btn('Connect GitHub', () => show('GitHub'), 'go'))), box];
 };

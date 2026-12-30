@@ -353,10 +353,10 @@ pre.prompt{white-space:pre-wrap;overflow-wrap:anywhere}
 .pline .about{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .plines{display:grid;gap:8px;container-type:inline-size}
 .ptools>.seg{margin-left:auto}
-.pline{display:grid;grid-template-columns:44px minmax(0,11rem) minmax(0,1fr) 6rem 8rem 12rem 6rem 3rem;align-items:center;gap:12px;padding:4px 14px 4px 4px}
+.pline{display:grid;grid-template-columns:44px minmax(0,11rem) minmax(0,1fr) 6rem 8rem 12rem 6rem 7rem;align-items:center;gap:12px;padding:4px 14px 4px 4px}
 .pline .pills{justify-content:flex-end}
-@container (max-width:900px){.pline{grid-template-columns:44px minmax(0,1fr) 9rem 9rem 5rem}.pline .about,.pline .pills,.pline .date{display:none}}
-@container (max-width:480px){.pline{grid-template-columns:44px minmax(0,1fr) 5rem}.pline .done,.pline .owner{display:none}}
+@container (max-width:900px){.pline{grid-template-columns:44px minmax(0,1fr) 9rem 9rem 7rem}.pline .about,.pline .pills,.pline .date{display:none}}
+@container (max-width:480px){.pline{grid-template-columns:44px minmax(0,1fr) 7rem}.pline .done,.pline .owner{display:none}}
 
 /* The GitHub sign-in: a code to read off and type, and the accounts to tick. */
 .code{font:700 32px/1.2 ui-monospace,monospace;letter-spacing:.12em;user-select:all;margin:6px 0}
@@ -488,3 +488,7 @@ button.event{min-height:44px;cursor:pointer}
 .todoform :is(input,select,textarea){width:100%}
 .lines{white-space:pre-line}
 .btn.running,.btn.running:disabled{background:light-dark(#2563a8,#7db7ff);border-color:transparent;color:light-dark(#fff,#08131f);opacity:1;cursor:default}
+.blurb{color:var(--soft);font-size:.9em;max-width:70ch;margin:0 0 16px}
+.tags,.taglist{display:flex;flex-wrap:wrap;gap:6px 12px}.tags{gap:6px}.pill.tag{color:var(--soft)}
+.rowops{display:flex;gap:8px;justify-content:flex-end}.tagrow input{flex:1;min-width:8rem}
+.pcard .tags{flex-wrap:nowrap;overflow:hidden;white-space:nowrap}.pcard .tags~.about{-webkit-line-clamp:2}

@@ -63,6 +63,19 @@ async function show(name) {
   main.querySelector('.tabs .on')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
 }
 
+// What each Settings page is and what it is used for, shown under the tabs.
+const ABOUT = {
+  System: 'Backroom itself: how agents and people reach it, what runs at night and where its data is kept. Start here to see how this copy is set up.',
+  'Box services': 'The services running on the machine Backroom is on, with its disk and load. Use it to see what is up and to start, stop or restart a service.',
+  'Lab machines': 'The machines and devices Backroom watches, and how it reaches each one. Add, change or remove them here; the Lab pages show their state.',
+  GitHub: 'The link to your GitHub account through the gh tool. It turns your repositories into project cards with their plans, pull requests and releases.',
+  Keys: 'Secret files on this machine, such as API tokens, that your scripts and Claude read. Add or replace them here; a saved value is never shown again.',
+  Messaging: 'The channels Backroom uses to reach you: phone, Telegram or this browser. Alerts and finished runs are sent through the ones set up here.',
+  Files: 'The instruction, memory and settings files Claude reads on this machine. Read and edit them here; earlier versions are kept when you save.',
+  Appearance: 'The title, icon, theme and colours of Backroom. Changes apply to everyone who opens this copy.',
+  Account: 'The one sign-in for these pages. Change the username or password here, or sign out; changing them ends other sign-ins.',
+};
+
 // The title, the group's tabs and the page's content.
 function head(g, name, content) {
   const tab = (label, on, go, mark) => h('button', {type: 'button', class: on ? 'on' : '', 'aria-current': on ? 'page' : false, onclick: go}, mark, label);
@@ -74,7 +87,7 @@ function head(g, name, content) {
   if (tabs.length < 2) return [h('h1', {}, g.name), content];
   // A group's pages share one box under its tabs; the title is the group's, the tab names the page.
   return h('div', {class: 'tabbed'}, h('h1', {}, g.name), h('div', {class: tabs.length > 7 && g.name != 'Projects' ? 'tabs long' : 'tabs', role: 'navigation', 'aria-label': g.name}, tabs),
-    h('section', {class: 'panel', 'aria-label': name}, content));
+    h('section', {class: 'panel', 'aria-label': name}, ABOUT[name] ? h('p', {class: 'blurb'}, ABOUT[name]) : null, content));
 }
 
 let last = null, asked = Date.now() / 1000;

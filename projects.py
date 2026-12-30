@@ -26,7 +26,7 @@ STATUSES = ("ok", "blocked", "waiting", "done")
 FILES = ("docs/map/facts.json", "docs/map/content.json", "docs/map/map.json", "docs/PLAN.md", "docs/ROADMAP.md", "docs/DECISIONS.md",
          "README.md")
 NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
-READER = 2   # raise it to read every repository again
+READER = 3   # raise it to read every repository again
 MARKS = ("doing", "blocked", "waiting", "done", "")
 SECRET = re.compile(r"(^|/)(\.env[^/]*|secrets?\.[^/]*|[^/]*(token|password|credential)[^/]*|[^/]*\.(pem|key|p12))$", re.I)
 TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
@@ -133,8 +133,15 @@ def github_repos():
             for repo in json.loads(gh("repo", "list", *([owner] if owner else []), "--limit", "500", "--json", fields))]
 
 
+def github_tag(full):
+    """The tag on the latest commit of the default branch, or ""."""
+    head = gh("api", f"repos/{full}/commits/HEAD", "-q", ".sha").strip()
+    tags = gh("api", f"repos/{full}/tags?per_page=100", "-q", '.[] | .commit.sha + " " + .name')
+    return next((line.split(" ", 1)[1] for line in tags.splitlines() if line.startswith(head + " ")), "")
+
+
 def github_docs(full):
-    """The paths of a repo and the text of the files the page reads."""
+    """The paths of a repo and the text of the files the page reads; under "@tag" the tag on its latest commit."""
     try:
         tree = gh("api", f"repos/{full}/git/trees/HEAD?recursive=1", "-q", ".tree[].path").split("\n")
     except RuntimeError as e:
@@ -142,8 +149,9 @@ def github_docs(full):
             return set(), {}
         raise
     paths = set(tree)
-    return paths, {p: gh("api", f"repos/{full}/contents/{p}", "-H", "Accept: application/vnd.github.raw")
-                   for p in FILES if p in paths}
+    texts = {p: gh("api", f"repos/{full}/contents/{p}", "-H", "Accept: application/vnd.github.raw")
+             for p in FILES if p in paths}
+    return paths, dict(texts, **{"@tag": github_tag(full)})
 
 
 def listable(paths):
@@ -168,6 +176,13 @@ def folder_docs(folder):
             with open(path, errors="replace") as f:
                 texts[name] = f.read(MAX_VIEW)
     return paths, texts
+
+
+def local_tag(folder):
+    """The tag on the folder's checked-out commit, the highest version when there are several, or ""."""
+    done = subprocess.run(["git", "-c", f"safe.directory={folder}", "-C", folder, "tag", "--points-at", "HEAD",
+                           "--sort=-v:refname"], capture_output=True, text=True, timeout=20).stdout.split("\n")
+    return done[0]
 
 
 def last_commit(folder):
@@ -208,12 +223,13 @@ def sync(repos=github_repos, docs=github_docs, folders=local_folders):
                 "issues": (repo.get("issues") or {}).get("totalCount", 0),
                 "prs": (repo.get("pullRequests") or {}).get("totalCount", 0)}
         read = {k: old[k] for k in ("about", "tasks_done", "tasks_total", "sprint", "next", "decisions", "map",
-                                    "map_date", "has", "read_at", "tracker", "artifact", "files") if k in old}
+                                    "map_date", "has", "read_at", "tracker", "artifact", "files", "git_tag") if k in old}
         stamp = f"{info['pushed']} {READER}"
         if not info["archived"] and read.get("read_at") != stamp:
             try:
                 paths, texts = docs(info["full"])
-                read = dict(digest_docs(texts), has=structure(paths), files=listable(paths), read_at=stamp)
+                read = dict(digest_docs(texts), has=structure(paths), files=listable(paths), read_at=stamp,
+                            git_tag=texts.get("@tag", ""))
             except (RuntimeError, OSError, subprocess.TimeoutExpired, AttributeError, TypeError) as e:
                 errors.append(f"{repo['name']}: {type(e).__name__}: {e}"[:200])   # read again next time
         rows[key] = (repo["name"], dict(info, **read), [])
@@ -228,7 +244,7 @@ def sync(repos=github_repos, docs=github_docs, folders=local_folders):
         committed[key] = max(committed.get(key, 0), last_commit(folder))
         if not rows[key][1].get("full"):   # not on GitHub: the folder is all there is
             paths, texts = folder_docs(folder)
-            rows[key][1].update(digest_docs(texts), has=structure(paths), files=listable(paths))
+            rows[key][1].update(digest_docs(texts), has=structure(paths), files=listable(paths), git_tag=local_tag(folder))
     for key, at in committed.items():
         rows[key][1]["committed"] = at
     with connect() as db:
@@ -415,6 +431,57 @@ def set_favourite(name, on):
 def set_hidden(name, on):
     set_flag(name, "hidden", on)
     return "Hidden. Choose Show: hidden to bring it back." if on else "Shown again."
+
+
+def clean_tags(tags):
+    """Trimmed tags without repeats, whatever their case."""
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise actions.Refused("Tags are a list of words.")
+    found = {}
+    for tag in (" ".join(t.split()) for t in tags):
+        if "," in tag or len(tag) > 30:
+            raise actions.Refused("A tag is at most 30 characters, without commas.")
+        if tag:
+            found.setdefault(tag.lower(), tag)
+    if len(found) > 10:
+        raise actions.Refused("A project has at most 10 tags.")
+    return sorted(found.values(), key=str.lower)
+
+
+def change_tags(change, only=None):
+    """Give every project (or only one) the tags change(its tags, the spelling of each tag in use) returns."""
+    with connect() as db:
+        rows = [(r["key"], json.loads(r["edits"])) for r in db.execute("SELECT key, edits FROM projects")]
+        used = {t.lower(): t for _, edits in rows for t in edits.get("tags", [])}
+        for key, edits in rows:
+            if only not in (None, key):
+                continue
+            tags = change(edits.get("tags", []), used)
+            if tags == edits.get("tags", []):
+                continue
+            if tags:
+                edits["tags"] = tags
+            else:
+                del edits["tags"]
+            db.execute("UPDATE projects SET edits = ? WHERE key = ?", (json.dumps(edits), key))
+
+
+def set_tags(name, tags):
+    """The tags of one project. A tag already in use keeps its spelling."""
+    tags = clean_tags(tags)
+    with connect() as db:
+        key = find(db, name)["key"]
+    change_tags(lambda _, used: clean_tags([used.get(t.lower(), t) for t in tags]), only=key)
+    return "Tags saved."
+
+
+def rename_tag(tag, to):
+    """Rename a tag on every project; an empty new name removes it. Renaming onto another tag merges them."""
+    if not isinstance(tag, str) or not isinstance(to, str):
+        raise actions.Refused("Which tag?")
+    old, new = tag.lower(), clean_tags([to])
+    change_tags(lambda tags, _: clean_tags([x for t in tags for x in (new if t.lower() == old else [t])]))
+    return "Renamed." if new else "Tag removed."
 
 
 def set_pin(name, path, on):

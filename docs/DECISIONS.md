@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-30 A demo that is the real page with recorded answers
+
+`demo/build.py` runs the server's own code on an invented lab and puts the answers into one HTML file for GitHub
+Pages. No second front end to keep in step, and nothing can reach a real machine. Posting is refused there.
+
+## 2026-12-30 Your tags are kept apart from git tags
+
+A project's `tags` are yours and live with your other edits, so a sync does not remove them; the git tag on the
+latest commit is `git_tag`. One spelling per tag, whatever the case; renaming onto another tag merges them.
+
 ## 2026-12-30 The lab is found, not listed
 
 Nodes, guests and containers come from the Proxmox cluster itself, so `[[guests]]` and `[pages]` are gone: one
