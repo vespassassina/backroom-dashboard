@@ -104,27 +104,54 @@ page grows the matching tiles. What you do not configure is not shown.
 
 - Linux with systemd and cron. Developed on Debian 13; other systems are not tested.
 - Python 3.11 or newer, and `openssl`.
-- [Claude Code](https://claude.com/claude-code), installed and signed in as the user Backroom runs as.
+- [Claude Code](https://claude.com/claude-code), installed and signed in as the user Backroom runs as (step 1 below). It needs
+  a paid Claude plan (Pro, Max, Ultra, Team or Enterprise) or a Claude Console account.
 - Optional: `gh` (GitHub projects), `tmux` (the Terminal page and resuming sessions), SSH key access to the
   machines you want to see.
 
 On Debian or Ubuntu:
 
 ```bash
-sudo apt install python3 openssl cron git tmux
+sudo apt install python3 openssl cron git tmux curl
 ```
 
 ## Install
 
 Read [Security](#security) first. Run these as the user who uses Claude Code, not as root.
 
-1. Get the code:
+1. Install Claude Code and sign in. Use the native installer: Backroom looks for `~/.local/bin/claude`.
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+Check it. If the command is not found, add `~/.local/bin` to your `PATH`.
+
+```bash
+~/.local/bin/claude --version
+```
+
+Then start it once from your home folder:
+
+```bash
+cd ~ && ~/.local/bin/claude
+```
+
+Follow the sign-in prompts and accept the question about trusting the folder. Over SSH there is no browser: press
+`c` to copy the sign-in address, open it on your own computer, and paste the code back. Leave with `/exit`.
+`claude doctor` shows what is wrong if something is. Native installs update themselves. See the
+[official setup guide](https://code.claude.com/docs/en/setup) for other systems and options.
+
+Nothing else is needed. To tell Claude about your lab, write it in `~/.claude/CLAUDE.md`; you can edit that
+file and set permissions from Backroom later.
+
+2. Get the code:
 
 ```bash
 git clone https://github.com/vespassassina/backroom-dashboard.git ~/backroom && cd ~/backroom
 ```
 
-2. Create your settings and actions, and edit them. Both are optional.
+3. Create your settings and actions, and edit them. Both are optional.
 
 ```bash
 mkdir -p ~/.config/backroom && cp -n examples/config.toml examples/actions.toml ~/.config/backroom/
@@ -133,13 +160,13 @@ mkdir -p ~/.config/backroom && cp -n examples/config.toml examples/actions.toml 
 Set `[server] names` to every name and address you will type in the browser. The certificate is made for these,
 and other names are refused.
 
-3. Make the password and the certificate:
+4. Make the password and the certificate:
 
 ```bash
 python3 backroom.py init
 ```
 
-4. Try it in the foreground, then stop it with Ctrl-C:
+5. Try it in the foreground, then stop it with Ctrl-C:
 
 ```bash
 python3 backroom.py serve
@@ -148,7 +175,7 @@ python3 backroom.py serve
 Open `https://<your-host>:8790`, user `admin`, password in `~/.config/backroom/password`. The certificate is
 self-signed, so the browser warns once.
 
-5. Run it as a service:
+6. Run it as a service:
 
 ```bash
 sed "s|@USER@|$USER|g; s|@HOME@|$HOME|g; s|@APP@|$PWD|g" system/backroom.service | sudo tee /etc/systemd/system/backroom.service > /dev/null
