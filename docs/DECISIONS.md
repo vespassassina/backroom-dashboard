@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 2026-12-30: a setup guide written for agents
+
+`docs/AGENT-SETUP.md` takes Claude from a clean machine to a checked sign-in in one run. It is run from the cloned
+repository, not fetched by URL, so what the agent follows is what was downloaded. Secrets, sudo passwords, the Claude
+sign-in and keys on other machines stay with the person. The README keeps the manual steps.
+
 ## 2026-12-30 A demo that is the real page with recorded answers
 
 `demo/build.py` runs the server's own code on an invented lab and puts the answers into one HTML file for GitHub

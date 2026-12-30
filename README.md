@@ -126,7 +126,17 @@ sudo apt install python3 openssl cron git tmux curl
 
 ## Install
 
-Read [Security](#security) first. Run these as the user who uses Claude Code, not as root.
+Read [Security](#security) first.
+
+**Let Claude do it.** With Claude Code installed and signed in (step 1 below), run this as the user who uses it. Claude
+follows [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md): it asks its questions once, installs, and checks that sign-in
+works. Commands that need a `sudo` password, and keys for other machines, stay with you.
+
+```bash
+git clone https://github.com/vespassassina/backroom-dashboard.git ~/backroom && cd ~/backroom && claude "Set up Backroom on this machine by following docs/AGENT-SETUP.md"
+```
+
+**Or by hand.** Run these as the user who uses Claude Code, not as root.
 
 1. Install Claude Code and sign in. Use the native installer: Backroom looks for `~/.local/bin/claude`.
 
