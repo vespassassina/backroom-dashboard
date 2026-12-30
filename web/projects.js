@@ -1,14 +1,26 @@
 // Projects: every repo and folder, and one page for each: dashboard, tracker, map, files, chat. Data: projects.py.
-const PROJ = {show: 'active', q: '', open: '', tab: '', find: '', favs: [],
+const PROJ = {show: 'active', owner: '', q: '', open: '', tab: '', find: '', favs: [],
   layout: localStorage.getItem('projects.layout') || 'cards', sort: localStorage.getItem('projects.sort') || 'last update'};
 function openProject(name) { PROJ.open = name; PROJ.tab = ''; PROJ.find = ''; show('Projects') }
 const share = p => p.tasks_total ? p.tasks_done / p.tasks_total : -1;
 const SORTS = {
   'last update': (a, b) => b.updated - a.updated,
+  created: (a, b) => b.created - a.created || a.name.localeCompare(b.name),
   name: (a, b) => a.name.localeCompare(b.name),
+  owner: (a, b) => (a.owner || '~').localeCompare(b.owner || '~') || b.updated - a.updated,
+  'public first': (a, b) => isPublic(b) - isPublic(a) || b.updated - a.updated,
+  'private first': (a, b) => isPublic(a) - isPublic(b) || b.updated - a.updated,
   progress: (a, b) => share(b) - share(a) || b.updated - a.updated,
   'open tasks': (a, b) => (b.tasks_total - b.tasks_done || 0) - (a.tasks_total - a.tasks_done || 0) || b.updated - a.updated,
 };
+// Anything on GitHub that is not public (private or internal) reads as private; a folder alone is neither.
+const isPublic = p => p.visibility == 'PUBLIC';
+const visClass = p => !p.on_github ? '' : isPublic(p) ? ' vis-public' : ' vis-private';
+const ownerTag = p => h('small', {class: 'owner'}, p.on_github ? [(p.visibility || 'private').toLowerCase(), ' · ', p.owner] : 'this box only');
+const hideButton = (p, after) => btn(p.hidden ? 'Unhide' : 'Hide', async e => {
+  e.stopPropagation();
+  try { say((await api('project/hide', {name: p.name, on: !p.hidden})).message || (p.hidden ? 'Shown again.' : 'Hidden.')); after() } catch (err) {}
+}, 'quiet hide');
 const day = iso => (iso || '').slice(0, 10);
 const missing = p => Object.entries(p.has || {}).filter(([, v]) => !v).map(([k]) => k);
 const label = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
@@ -238,15 +250,16 @@ async function projectPage() {
   if (PROJ.followed != p.name && followProject) { PROJ.followed = p.name; followProject(p.name).catch(() => {}) }
   return [
     h('header', {class: 'phead'},
-      h('div', {class: 'grow'}, h('h2', {}, p.name), h('p', {class: 'dim'}, p.about || p.description || 'No description.')),
+      h('div', {class: 'grow' + visClass(p)}, h('h2', {}, p.name), ownerTag(p), h('p', {class: 'dim'}, p.about || p.description || 'No description.')),
       h('div', {class: 'btns'}, btn('Work on it', e => startWork(p.name, {stage: 'work'}, e.currentTarget), 'main', 'play'),
+        hideButton(p, async () => { await again() }),
         p.url ? h('a', {class: 'btn github', href: p.url, target: '_blank', rel: 'noopener'}, icon('github'), 'Open on GitHub') : null)),
     p.note ? h('p', {class: 'warn'}, p.note) : null,
     tabs, body];
 }
 
 views.Projects = async () => {
-  const listing = api('projects').then(d => { PROJ.favs = d.projects.filter(p => p.favourite).map(p => p.name).sort((a, b) => a.localeCompare(b)); return d });
+  const listing = api('projects').then(d => { PROJ.favs = d.projects.filter(p => p.favourite && !p.hidden).map(p => p.name).sort((a, b) => a.localeCompare(b)); return d });
   if (PROJ.open) return (await Promise.all([projectPage(), listing]))[0];
   const d = await listing;
   PROJ.followed = '';
@@ -264,25 +277,30 @@ views.Projects = async () => {
     h('div', {class: 'progress'}, h('i', {style: {width: p.tasks_total ? 100 * share(p) + '%' : '0'}})),
     h('small', {class: 'dim'}, p.tasks_total ? `${p.tasks_done}/${p.tasks_total}` : 'no tasks'));
   const changed = p => p.updated ? when(p.updated).slice(0, 10) : 'never';
-  const facts = p => [`updated ${changed(p)}`, p.sprint, p.release && `release ${p.release}`, p.prs && `${p.prs} open PRs`,
+  const facts = p => [`updated ${changed(p)}`, p.created && `created ${when(p.created).slice(0, 10)}`, p.sprint, p.release && `release ${p.release}`, p.prs && `${p.prs} open PRs`,
     p.issues && `${p.issues} issues`, missing(p).length && `missing: ${missing(p).join(', ')}`].filter(Boolean).join(' · ');
   const about = p => p.about || p.description || 'No description.';
   // The name is the keyboard way in; a click anywhere else on the item does the same.
   const name = p => h('button', {type: 'button', class: 'pname', title: p.name}, p.name);
-  const card = p => h('section', {class: 'pcard', onclick: () => openIt(p.name)},
+  const card = p => h('section', {class: 'pcard' + visClass(p), onclick: () => openIt(p.name)},
     h('header', {}, name(p), star(p)),
+    h('div', {class: 'ownline'}, ownerTag(p), hideButton(p, () => show('Projects'))),
     h('div', {class: 'pills'}, pills(p)),
     h('p', {class: 'about'}, about(p)),
     h('small', {class: 'dim last'}, p.report ? `${when(p.report.at).slice(0, 10)}: ${p.report.summary}` : ''),
     progress(p),
     h('small', {class: 'dim facts', title: facts(p)}, facts(p)));
-  const line = p => h('section', {class: 'pline', onclick: () => openIt(p.name)},
+  const line = p => h('section', {class: 'pline' + visClass(p), onclick: () => openIt(p.name)},
     star(p), name(p), h('span', {class: 'dim about', title: about(p)}, about(p)),
-    h('div', {class: 'pills'}, pills(p)), progress(p), h('small', {class: 'dim date'}, changed(p)));
-  const FILTERS = {active: p => p.activity == 'active' || p.favourite, all: () => true, blocked: p => p.report && p.report.status == 'blocked',
+    h('div', {class: 'pills'}, pills(p)), progress(p), ownerTag(p), h('small', {class: 'dim date'}, PROJ.sort == 'created' ? (p.created ? when(p.created).slice(0, 10) : '') : changed(p)), hideButton(p, () => show('Projects')));
+  const FILTERS = {active: p => p.activity == 'active' || p.favourite, all: () => true, public: p => p.on_github && isPublic(p),
+    private: p => p.on_github && !isPublic(p), blocked: p => p.report && p.report.status == 'blocked',
     'not on GitHub': p => !p.on_github || p.local.some(l => !l.linked), 'missing structure': p => p.activity != 'archived' && missing(p).length};
+  // A hidden project shows only under "hidden".
+  for (const [k, f] of Object.entries(FILTERS)) FILTERS[k] = p => !p.hidden && f(p);
+  FILTERS.hidden = p => !!p.hidden;
   const draw = () => {
-    const found = d.projects.filter(p => FILTERS[PROJ.show](p) && (p.name + ' ' + (p.about || '')).toLowerCase().includes(PROJ.q.toLowerCase()))
+    const found = d.projects.filter(p => FILTERS[PROJ.show](p) && (!PROJ.owner || p.owner == PROJ.owner) && `${p.name} ${p.about || ''} ${p.owner}`.toLowerCase().includes(PROJ.q.toLowerCase()))
       .sort((a, b) => !!b.favourite - !!a.favourite || SORTS[PROJ.sort](a, b));
     const rows = PROJ.layout == 'rows';
     // Favourites are pinned in a grid of their own, above the rest.
@@ -298,6 +316,10 @@ views.Projects = async () => {
     Object.keys(SORTS).map(k => h('option', {value: k, selected: k == PROJ.sort}, `Sort: ${k}`)));
   const pick = h('select', {'aria-label': 'Show', onchange: e => { PROJ.show = e.target.value; draw() }},
     Object.keys(FILTERS).map(k => h('option', {value: k, selected: k == PROJ.show}, `${k} (${d.projects.filter(FILTERS[k]).length})`)));
+  const owners = [...new Set(d.projects.map(p => p.owner).filter(Boolean))].sort();
+  if (!owners.includes(PROJ.owner)) PROJ.owner = '';
+  const owner = h('select', {'aria-label': 'Owner', onchange: e => { PROJ.owner = e.target.value; draw() }},
+    ['', ...owners].map(o => h('option', {value: o, selected: o == PROJ.owner}, o || 'all owners')));
   const search = h('input', {placeholder: 'Filter projects', 'aria-label': 'Filter projects', class: 'grow', value: PROJ.q, oninput: e => { PROJ.q = e.target.value; draw() }});
   const add = () => {
     const name = h('input', {placeholder: 'Name, as on GitHub', 'aria-label': 'Name'}), about = h('input', {placeholder: 'What it is', 'aria-label': 'What it is'});
@@ -310,7 +332,7 @@ views.Projects = async () => {
   return [
     h('div', {class: 'row'}, h('small', {class: 'dim grow'}, !s ? 'Not synced yet.' : `Synced ${when(s.at)}, ${s.projects} projects${s.errors.length ? `, ${s.errors.length} could not be read` : ''}.`),
       btn('New project', add, ''), btn('Sync now', async () => { try { await api('projects/sync', {}); say('Syncing. Reload in a few minutes.') } catch (e) {} }, '', 'history')),
-    h('div', {class: 'row ptools'}, search, pick, order, layouts),
+    h('div', {class: 'row ptools'}, search, pick, owner, order, layouts),
     d.projects.some(p => p.on_github) ? null : h('div', {class: 'card'}, h('p', {}, 'No GitHub repositories yet. Connect GitHub to fill this page.'),
       h('div', {class: 'btns'}, btn('Connect GitHub', () => show('GitHub'), 'go'))), box];
 };

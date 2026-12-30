@@ -1,74 +1,104 @@
 # Backroom
 
-A small web page for the machine where your [Claude Code](https://claude.com/claude-code) runs, and for the
-home lab around it: what needs you, what ran by itself, your projects, scheduled jobs, and everything Claude is
-configured with.
+A web page for the machine where your [Claude Code](https://claude.com/claude-code) runs, and for the home lab
+around it. It shows what needs you, what ran by itself, your projects, your machines and network, and everything
+Claude is configured with. From it you can chat with Claude, start work, and fix things.
 
 Plain Python standard library and plain JavaScript files. No framework, no database server, no build step, no
 packages to install.
 
 Backroom is a personal project. It is not made or endorsed by Anthropic.
 
-## What it is for
+![The Today page](docs/screenshots/today.png)
+
+*All screenshots show an invented lab.*
+
+## What it does
 
 You keep a Linux box (a VM, a container, a small PC) where Claude Code looks after your servers and code.
-Backroom is the page you open from your laptop or phone to see and steer that box without a terminal.
+Backroom is the page you open from your laptop or phone to see and steer that box without a terminal:
+
+1. **Watch.** It reads your Proxmox nodes, containers, machines, network, disks, certificates and jobs.
+2. **Tell you.** Every problem becomes one row in an alert inbox, with one message when it starts and one when
+   it ends. When nothing is wrong, the home page says so.
+3. **Act.** Press a button for a fixed command, or open a Claude chat on the problem and approve what it wants
+   to run.
 
 It works with nothing configured. Add your hosts, Home Assistant or UniFi console to one settings file, and the
 page grows the matching tiles. What you do not configure is not shown.
 
 ## Features
 
-**Every day**
+### Every day
 
 - **Today**: what needs you (approval requests, failed runs, things that are down, certificates close to
-  expiry), with fix buttons and snooze, and what ran by itself.
-- **To do**: tasks, fixes and reviews. Run opens a Claude chat on one. A nightly pass by a small model can
-  update the list from what it finds.
-- **Chat**: Claude Code in a side panel, with Allow and Deny buttons for what it wants to run, several sessions,
-  and session history. It can also use the page itself: to-do items, scheduled jobs, machines, appearance and
-  more. Changes such as jobs, services, cleanup or actions wait for your yes.
-- **Search** (Ctrl-K or `/`) finds actions and pages.
+  expiry) with fix buttons and snooze, house and lab figures, and shortcuts to your actions and web pages.
+- **To do**: tasks, fixes and reviews, with a filter and sorting. A new item can carry priority, project,
+  machine, area, how Claude may work, model and when it counts as done. Run opens a Claude chat on it and marks
+  it as running; the chat updates the list when it finishes. A nightly pass by a small model can add what it
+  finds.
+- **Recent**: your conversations and what ran by itself.
+- **Chat**: Claude Code in a side panel, with Allow and Deny buttons for what it wants to run, several sessions
+  and history. It can also use the page itself: to-do items, scheduled jobs, machines, appearance and more.
+  Changes such as jobs, services, cleanup or actions wait for your yes.
 
-**Projects**
+![The To do page](docs/screenshots/todo.png)
+
+![Adding a to-do item](docs/screenshots/new-todo.png)
+
+### Projects
 
 - One card per repo on GitHub and per local folder: status, epics, sprints and tasks, a project map, files and
-  releases. Grid or list, favourites pinned on top. A project file can be pinned as its own tab.
-- Spec, Design, Plan and Build buttons start an agent on the project. Create a map has one draw the project map.
+  releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list.
+- Spec, Design, Plan and Build buttons start an agent on the project.
 - An **MCP server** (`/mcp`) lets agents on other machines report status and tasks. See
   [docs/AGENT-PROMPT.md](docs/AGENT-PROMPT.md).
 
-**Running things**
+![The Projects page](docs/screenshots/projects.png)
 
-- **Actions**: buttons for fixed commands that you list in a file. Anything that changes or powers something
-  asks first. No AI involved. Results can be sent by email, Telegram, phone push, browser notification, ntfy,
-  Discord, Slack or a webhook (set up on the Messaging page).
-- **Scheduled jobs**: the crontab with a wizard to add, edit, pause and delete jobs, and the run history.
-- **Services**: start, stop and autostart of the services you list.
+### The lab
+
+- **Environment**: Proxmox nodes, virtual machines, LXC containers, Docker stacks and containers as a graph or a
+  list, with CPU, memory and disk. A shell opens from any of them.
+- **Services**: your web pages in groups, each with a dot that says whether it answers.
+- **Machines**: CPU, memory, disk and GPU of other computers, read over SSH. Nothing is installed on them. Linux
+  and Windows; a Synology NAS and a UniFi gateway are read over their own APIs.
+- **Network**: a map you draw by dragging, with import from UniFi. Mark a device as watched to be told when it
+  goes silent. New, unknown devices can be reported (off by default).
 - **Storage**: merged and clean git worktrees, and caches that are rebuilt when needed.
-- **Terminal**: one shell of the Backroom user in the browser, kept by `tmux` so it survives a restart. The chat
-  can read it and type a command into it, but cannot press Enter there. Not available through the outside name.
+- **Actions**: buttons for fixed commands that you list in a file. Anything that changes or powers something
+  asks first. No AI involved.
+- **Terminal**: a shell in the browser, kept by `tmux`. The chat can read it and type a command into it, but
+  cannot press Enter there. Not available through the outside name.
 
-**Claude's configuration**
+![The Environment graph](docs/screenshots/environment.png)
 
-- Instruction files, memory, skills, permissions (with presets), MCP servers, logs.
+![The Network map](docs/screenshots/network.png)
+
+![The Services page](docs/screenshots/services.png)
+
+### Alerts and history
+
+- **Alert inbox**: fed by the lab itself, by Uptime Kuma (webhook) and by your own scripts. Snooze a row, or
+  press **Explain this** to gather the logs behind it into a chat. Nothing goes to a model before you press it.
+- **What changed**: a timeline you scroll back through, to see what happened around a problem.
+- **Trends**: warns when a disk is filling up, a temperature is high or memory stays full.
+- Messages by phone push, email, Telegram, browser notification, ntfy, Discord, Slack or a webhook.
+- Runs, history, recent actions and logs.
+
+### Claude's configuration
+
+- Instruction files, memory, skills, permissions (with presets), MCP servers.
+- **Scheduled jobs**: the crontab, with a wizard to add, edit, pause and delete jobs, and the run history.
+- **System**: start, stop and autostart of the services you list.
 - **Keys**: add and replace API keys. Values are never shown.
-- Every change keeps the old version in a backup folder and is written to an audit log.
+- Changes keep the old version in a backup folder and are written to an audit log.
 
-**Home lab (optional)**
+### Home and extras
 
-- Proxmox nodes, guests, Docker containers and devices on a live map, with links to their web pages.
-- CPU, memory, disk and GPU of other computers, read over SSH. Nothing is installed on them. Add, change and
-  remove Linux and Windows machines under Settings, Lab machines. A Synology NAS and a UniFi gateway listed in
-  the settings file are read over their own APIs.
 - Home Assistant power and cost tiles, UniFi network status, Cloudflare tunnel and login check.
 - Load and unload models on a Windows PC running Ollama.
-
-**Look**
-
-- Light and dark, colour themes (presets, your own or a random one), card and icon colours, icon and header
-  title of your choice.
-- Works on a phone.
+- Light and dark, colour themes, your own icon and title. Works on a phone.
 
 ## Requirements
 
@@ -194,6 +224,17 @@ risk = "look"                         # look, change or power; the last two ask 
 timeout_s = 90
 cmd = ["/bin/df", "-h"]               # an argument list, never a shell
 ```
+
+### Alerts from your own tools
+
+The token is in `~/.config/backroom/alerts-token`; Backroom makes it at the first post. Both addresses are for
+your own network only.
+
+- **Scripts**: `POST /api/alerts` with `Authorization: Bearer <token>` and JSON such as
+  `{"source": "backup", "title": "Backup of media failed", "state": "firing"}`; send `"state": "ok"` when it is
+  over, with the same title. `post_alerts.py <source>` sends a script's whole problem list, one per line on standard input.
+- **Uptime Kuma**: add a webhook notification to `https://<your-host>:8790/api/alerts/kuma` with the same header.
+  Kuma must trust the certificate.
 
 ### Your own health check
 

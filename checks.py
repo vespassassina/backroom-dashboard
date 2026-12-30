@@ -13,8 +13,10 @@ import urllib.request
 
 # The nodes read over SSH: ssh = false leaves one on the map only.
 NODES = {n["name"]: n["ip"] for n in config.rows("nodes") if n.get("ssh", True)}
-DOCKER = {f"LXC {g['id']}": (NODES[g["node"]], g["id"])
-          for g in config.rows("guests") if g.get("docker") and g["node"] in NODES}
+# Every running container guest that has Docker: "<id>|<name>|<status>" per Docker container.
+DOCKER = """for id in $(pct list 2>/dev/null | awk '$2=="running"{print $1}'); do
+pct exec $id -- sh -c 'command -v docker >/dev/null || exit 0; docker ps -a --format "{{.Names}}|{{.Status}}"' </dev/null | sed "s/^/$id|/"
+done"""
 
 
 def nodes(*only):
@@ -58,12 +60,14 @@ def guests():
 
 
 def containers():
-    for host, (node, guest) in DOCKER.items():
-        print(f"== {host}")
-        out = ssh(node, f"pct exec {guest} -- docker ps -a --format '{{{{.Names}}}}|{{{{.Status}}}}'")
-        for line in sorted(out.splitlines()):
-            name, status = line.split("|", 1)
-            print(f"{'PROBLEM ' if 'unhealthy' in status or 'Restarting' in status else ''}{name}: {status}")
+    for name, node in nodes():
+        host = ""
+        for line in sorted(ssh(node, DOCKER).splitlines()):
+            guest, box, status = line.split("|", 2)
+            if guest != host:
+                host = guest
+                print(f"== LXC {guest} on {name}")
+            print(f"{'PROBLEM ' if 'unhealthy' in status or 'Restarting' in status else ''}{box}: {status}")
 
 
 def backups():

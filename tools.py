@@ -20,9 +20,9 @@ SETTINGS = ".claude/settings.json"
 # Page names the page knows. "Overview" is the old name of Today and still works; the group names
 # (Lab, Assistant, Settings, Activity) open their first page; "Automations" still opens the scheduled jobs.
 VIEWS = ["Today", "Overview", "Actions", "Automations", "Scheduled jobs", "Runs", "Lab", "Environment", "Services",
-         "Storage", "Terminal", "Assistant", "Note to Claude", "MCP servers", "History", "Projects", "To do", "Settings", "Keys",
-         "Permissions", "Files", "Logs", "Account", "Recent actions", "Activity",
-         "Machines", "Lab machines", "System", "GitHub", "Messaging", "Appearance"]
+         "Box services", "Storage", "Terminal", "Assistant", "Note to Claude", "MCP servers", "History", "Projects", "To do", "Settings", "Keys",
+         "Permissions", "Files", "Logs", "Account", "Recent actions", "Activity", "Alerts",
+         "Machines", "Network", "Lab machines", "System", "GitHub", "Messaging", "Appearance"]
 UI_JSON = os.path.join(b.CONF, "ui.json")
 
 
@@ -201,16 +201,33 @@ TOOLS = {
     "mcp_add": (True, "Register an MCP server that needs no key. One with a key is added on the MCP servers page, "
                 "where the user types it.", {"name": STR, "url": STR}, (), lambda name, url: b.add_mcp(name, url)),
     "mcp_remove": (True, "Remove a remote MCP server.", {"name": STR}, (), b.remove_mcp),
-    "machine_add": (True, "Add a machine to the Machines page, read over SSH. kind: linux or windows. It needs this "
-                    "server's SSH key (ssh-copy-id in the Terminal).",
-                    {"name": STR, "address": STR, "user": STR, "kind": {"enum": ["linux", "windows"]}}, ("kind",),
+    "machine_add": (True, "Add a machine to the Machines page, read over SSH. kind: linux or windows, which need a "
+                    "user and this server's SSH key (ssh-copy-id in the Terminal), or device: only whether it answers on "
+                    "port. up: when it should answer, empty, always, or hours such as 20-24; then being off is a problem.",
+                    {"name": STR, "address": STR, "user": STR, "kind": {"enum": ["linux", "windows", "device"]},
+                     "port": {"type": "integer"}, "up": STR}, ("user", "kind", "port", "up"),
                     b.add_machine),
     "machine_edit": (True, "Change a machine on the Machines page. machine: its present name. Send only what changes.",
-                     {"machine": STR, "name": STR, "address": STR, "user": STR, "kind": {"enum": ["linux", "windows"]},
-                      "note": STR}, ("name", "address", "user", "kind", "note"), b.edit_machine),
+                     {"machine": STR, "name": STR, "address": STR, "user": STR, "kind": {"enum": ["linux", "windows", "device"]},
+                      "note": STR, "port": {"type": "integer"}, "up": STR},
+                     ("name", "address", "user", "kind", "note", "port", "up"), b.edit_machine),
     "machine_remove": (True, "Remove a machine from the Machines page. A built-in one can be put back.",
                        {"name": STR}, (), b.remove_machine),
     "machine_restore": (True, "Put back a removed built-in machine.", {"name": STR}, (), b.restore_machine),
+    "services_list": (False, "The web pages on the Services page: name, address, group, what each runs in. "
+                      "Removed built-in ones too.", {}, (), b.services.listing),
+    "service_add": (True, "Add a web page to the Services page. group: Media, Apps, Smart home, Infrastructure or a new "
+                    "one. runs_in: the container, guest, host or machine behind it, as named in environment.",
+                    {"name": STR, "url": STR, "group": STR, "note": STR, "runs_in": STR}, ("note", "runs_in"),
+                    lambda **v: b.change_service(f"service {v['name']} added", b.services.add, **v)),
+    "service_edit": (True, "Change a service on the Services page. service: its present name. Send only what changes.",
+                     {"service": STR, "name": STR, "url": STR, "group": STR, "note": STR, "runs_in": STR},
+                     ("name", "url", "group", "note", "runs_in"),
+                     lambda service, **v: b.change_service(f"service {service} changed", b.services.edit, service, **v)),
+    "service_remove": (True, "Remove a service from the Services page. It keeps running; a built-in one can be put back.",
+                       {"name": STR}, (), lambda name: b.change_service(f"service {name} removed", b.services.remove, name)),
+    "service_restore": (True, "Put back a removed built-in service.", {"name": STR}, (),
+                        lambda name: b.change_service(f"service {name} put back", b.services.restore, name)),
     "notify_status": (False, "Which message channels are set up.", {}, (), b.notify.status),
     "notify_test": (True, "Send a test message on one channel.",
                     {"channel": {"enum": list(b.notify.CHANNELS)}}, (),
@@ -259,7 +276,8 @@ TOOLS["subsession_start"] = (True, "Start a separate chat session for its own pi
 
 # These change what runs, delete for good or send something out: Claude Code asks on the page first.
 ASK_FIRST = {"job_save", "job_delete", "job_toggle", "action_run", "service_control", "log_clean", "history_delete",
-             "storage_clean", "mcp_add", "mcp_remove", "machine_add", "machine_remove", "notify_test"}
+             "storage_clean", "mcp_add", "mcp_remove", "machine_add", "machine_remove", "service_add",
+             "service_remove", "notify_test"}
 
 
 def names(readonly, child=False):

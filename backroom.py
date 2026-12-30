@@ -29,14 +29,19 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse, parse_qsl
 
+import alerts
 import cockpit
 import config
 import chat
 import approvals
+import discovery
+import events
 import environment
+import explain
 import cache
 import machines
 import network
+import netmap
 import notify
 import jobs
 import github
@@ -46,6 +51,9 @@ import actions
 import today
 import todo
 import term
+import trends
+import services
+import lab_assets
 import projects
 import mcp
 
@@ -64,6 +72,7 @@ HOSTS = {f"{h}:{PORT}" for h in [*NAMES, "localhost", "127.0.0.1"]}
 # The name outside the LAN, "" for none. Accepted only from the tunnel and only after Cloudflare Access.
 PUBLIC = config.get("server", "public")
 TUNNEL = config.get("server", "tunnel_ip")
+WATCH_S = 120   # how often the watched things are looked at for a phone alert
 TRANSCRIPT_ROOTS = [os.path.join(HOME, ".claude/projects"), "/root/.claude/projects"]
 MAX_BODY = 2_000_000
 SESSION_S = 30 * 86400   # counted from the last use, not from sign-in
@@ -80,6 +89,7 @@ KEY_NAME = re.compile(r"^\.[a-z0-9][a-z0-9_.-]{1,48}$")
 RESERVED = {".claude.json", ".bashrc", ".profile", ".bash_logout", ".bash_history",
             ".gitconfig", ".claude.json.bak"}
 
+NOTES = config.notes()
 # (label, glob relative to HOME, may create new, may delete)
 FILE_GROUPS = [
     ("Instructions", ["CLAUDE.md", ".claude/CLAUDE.md"], False, False),
@@ -87,10 +97,10 @@ FILE_GROUPS = [
     ("Skills", [".claude/skills/*/*.md"], True, True),
     ("Settings", [".claude/settings.json"], False, False),
     ("Project docs", ["projects/*/CLAUDE.md", "projects/*/README.md", "projects/*/docs/*.md"], False, False),
-    ("Home lab notes", ["homelab/*.md", "homelab/docs/*.md"], False, False),
-    ("Reports (newest first)", ["homelab/reports/*.md"], False, False),
+    ("Home lab notes", [f"{NOTES}/*.md", f"{NOTES}/docs/*.md"], False, False),
+    ("Reports (newest first)", [f"{NOTES}/reports/*.md"], False, False),
 ]
-LOG_FILES = ["homelab/*.log", "projects/*/*.log", ".claude/daemon.log"]
+LOG_FILES = [f"{NOTES}/*.log", "projects/*/*.log", ".claude/daemon.log"]
 UNITS = config.get("server", "services", ["backroom", "cron", "ssh"])
 # No buttons for these: why.
 FIXED_UNITS = {"backroom": "This page", **config.get("server", "fixed", {})}
@@ -102,9 +112,10 @@ WEB_FILES = {"app.css": "text/css; charset=utf-8", "core.js": "text/javascript; 
              "today.js": "text/javascript; charset=utf-8",
              "todo.js": "text/javascript; charset=utf-8",
              "projects.js": "text/javascript; charset=utf-8", "actions.js": "text/javascript; charset=utf-8",
-             "pages.js": "text/javascript; charset=utf-8", "chat.js": "text/javascript; charset=utf-8",
+             "pages.js": "text/javascript; charset=utf-8", "timeline.js": "text/javascript; charset=utf-8", "lab.js": "text/javascript; charset=utf-8", "chat.js": "text/javascript; charset=utf-8",
              "term.js": "text/javascript; charset=utf-8",
-             "main.js": "text/javascript; charset=utf-8"}
+             "main.js": "text/javascript; charset=utf-8",
+             "ops.js": "text/javascript; charset=utf-8"}
 
 lock = threading.Lock()
 sessions = {}   # sha256 of the cookie token -> expiry; saved, so a restart signs nobody out
@@ -348,11 +359,11 @@ def list_jobs():
         j["locked"] = redact(raw) != raw
         j["command"], j["prompt"] = redact(j["command"]), redact(j["prompt"])
     scripts = []
-    for p in sorted(glob.glob(os.path.join(HOME, "homelab/*.sh")) + glob.glob(os.path.join(HOME, "homelab/*.py"))):
+    for p in sorted(glob.glob(os.path.join(HOME, NOTES, "*.sh")) + glob.glob(os.path.join(HOME, NOTES, "*.py"))):
         runner = "" if os.access(p, os.X_OK) else "/bin/bash " if p.endswith(".sh") else "/usr/bin/python3 "
         scripts.append({"name": os.path.basename(p), "command": runner + p})
-    folders = [HOME, os.path.join(HOME, "homelab"), *sorted(project_paths())]
-    return {"jobs": found, "version": digest(text), "scripts": scripts, "home": HOME,
+    folders = [HOME, os.path.join(HOME, NOTES), *sorted(project_paths())]
+    return {"jobs": found, "version": digest(text), "scripts": scripts, "home": HOME, "notes": NOTES,
             "folders": [f for f in dict.fromkeys(folders) if os.path.isdir(f)]}
 
 
@@ -510,7 +521,7 @@ def remove_mcp(name):
     return {"ok": True}
 
 
-def machine_fields(name, address, user, kind, own=None):
+def machine_fields(name, address, user, kind, own=None, port=0, up=""):
     """The cleaned values of one machine, or Bad. `own` is the id of the machine being edited."""
     name, address, user = name.strip(), address.strip(), user.strip()
     # Each starts with a letter or digit, so none can be read by ssh as an option.
@@ -518,16 +529,30 @@ def machine_fields(name, address, user, kind, own=None):
         raise Bad("The name takes letters, digits, spaces, dots, - and _ (40 at most).")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", address):
         raise Bad("The address is a host name or an IPv4 address.")
+    try:
+        port, up = int(port or 0), re.sub(r"\s*(-|to)\s*", "-", str(up or "").strip().lower())
+    except ValueError:
+        raise Bad("The port is a number.") from None
+    if up not in ("", "always"):
+        hours = re.fullmatch(r"(\d{1,2})(?::00)?-(\d{1,2})(?::00)?", up)
+        if not hours or int(hours[1]) > 23 or int(hours[2]) > 24 or hours[1] == hours[2]:
+            raise Bad("When it should be up: empty (never mind), always, or two hours such as 20-24.")
+        up = f"{int(hours[1])}-{int(hours[2])}"
+    if kind == "device":
+        if not 1 <= port <= 65535:
+            raise Bad("A device needs the port it answers on, 1 to 65535 (80 for most web pages).")
+        user = ""
     # The NAS and the gateway are read over their own APIs: no SSH user.
-    if kind not in machines.APIS:
+    elif kind not in machines.APIS:
+        port = 0
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}", user):
             raise Bad("The SSH user takes letters, digits, dots, - and _.")
         if kind not in ("linux", "windows"):
-            raise Bad("The kind is linux or windows.")
+            raise Bad("The kind is linux, windows or device.")
     taken = [x.lower() for m in machines.listing() if m["id"] != own for x in (m["id"], m["name"])]
     if name.lower() in taken:
         raise Bad(f"A machine named {name} already exists. A removed one can be put back.")
-    return {"name": name, "address": address, "user": user, "kind": kind}
+    return {"name": name, "address": address, "user": user, "kind": kind, "port": port, "up": up}
 
 
 def find_machine(name, removed=False):
@@ -545,19 +570,20 @@ def change_builtin(mid, **changes):
     save_machines(rows + ([{"builtin": mid, **diff}] if diff else []))
 
 
-def add_machine(name, address, user, kind="linux"):
-    row = machine_fields(name, address, user, kind)
+def add_machine(name, address, user="", kind="linux", port=0, up=""):
+    row = machine_fields(name, address, user, kind, port=port, up=up)
     save_machines(machines.saved() + [row])
-    audit(f"machine {row['name']} added ({row['user']}@{row['address']})")
+    audit(f"machine {row['name']} added ({row['address']}, {kind})")
     return {"ok": True}
 
 
-def edit_machine(machine, name="", address="", user="", kind="", note=""):
-    """Change one machine, found by its present name. What is left empty stays."""
+def edit_machine(machine, name="", address="", user="", kind="", note="", port=0, up=None):
+    """Change one machine, found by its present name. What is left empty stays; up="" clears it."""
     m = find_machine(machine)
     # A built-in machine is read the way it was built to be: its system does not change.
     row = machine_fields(name or m["name"], address or m["address"], user or m["user"],
-                         m["kind"] if m["builtin"] else kind or m["kind"], own=m["id"])
+                         m["kind"] if m["builtin"] else kind or m["kind"], own=m["id"],
+                         port=port or m["port"], up=m["up"] if up is None else up)
     note = note.strip() or m["note"]
     if len(note) > 80:
         raise Bad("The description takes 80 characters at most.")
@@ -573,7 +599,7 @@ def edit_machine(machine, name="", address="", user="", kind="", note=""):
 def remove_machine(name):
     m = find_machine(name)
     if m["builtin"]:
-        change_builtin(m["id"], **{k: m[k] for k in ("name", "address", "user", "note")}, removed=True)
+        change_builtin(m["id"], **{k: m[k] for k in ("name", "address", "user", "note", "port", "up")}, removed=True)
     else:
         save_machines([r for r in machines.saved() if "builtin" in r or r["name"] != name])
     audit(f"machine {name} removed")
@@ -582,7 +608,7 @@ def remove_machine(name):
 
 def restore_machine(name):
     m = find_machine(name, removed=True)
-    change_builtin(m["id"], **{k: m[k] for k in ("name", "address", "user", "note")})
+    change_builtin(m["id"], **{k: m[k] for k in ("name", "address", "user", "note", "port", "up")})
     audit(f"machine {name} put back")
     return {"ok": True}
 
@@ -592,6 +618,19 @@ def save_machines(rows):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     write_atomic(path, json.dumps(rows, indent=1))
     kept_machines.forget()
+    environment.forget()
+
+
+def change_service(what, change, *args, **fields):
+    """A change to the services on the Services page (systemd services are control_service)."""
+    action_call(change, *args, **fields)
+    environment.forget()
+    audit(what)
+    return {"ok": True}
+
+
+def service_fields(b):
+    return {k: b[k] for k in services.FIELDS if k in b}
 
 
 def control_service(name, action):
@@ -621,19 +660,48 @@ def action_call(fn, *args):
         raise Bad(str(e), 500)
 
 
-def terminal_shell():
-    if term.ensure():
-        audit("terminal shell started")
+GUEST_SHELLS = {}   # guest and container shells already looked up: every keystroke asks, the lab is read once
 
 
-def terminal_screen(seen):
-    terminal_shell()
-    return term.screen(seen)
+def shell_target(machine):
+    """What a shell connects to: user@address for a machine, ssh arguments for a guest or container, "" for this box."""
+    if not machine:
+        return ""
+    if str(machine).startswith(("guest:", "ct:")):
+        target = GUEST_SHELLS.get(machine) or environment.shell(machine, environment.snapshot(), machines.shells())
+        if not target:
+            raise actions.Refused(f"No shell for {str(machine)[:60]}. See Lab, Environment.", 404)
+        GUEST_SHELLS[machine] = target
+        return target
+    for m in machines.shells():
+        if m["id"] == machine:
+            return m["target"]
+    raise actions.Refused(f"No SSH machine called {str(machine)[:60]}. See Lab, Machines.", 404)
 
 
-def terminal_resize(cols, rows):
-    terminal_shell()   # the page sizes itself before its first look, when there may be no shell yet
-    term.resize(cols, rows)
+def terminal_shell(machine=""):
+    target = shell_target(machine)
+    if term.ensure(target):
+        audit(f"terminal shell started{f' on {" ".join(term.arguments(target))}' if target else ''}")
+    return target
+
+
+def terminal_screen(seen, machine=""):
+    return term.screen(seen, terminal_shell(machine))
+
+
+def terminal_resize(cols, rows, machine=""):
+    GUEST_SHELLS.pop(machine, None)   # sent once when the page opens: a guest may have moved to another node since
+    target = terminal_shell(machine)   # the page sizes itself before its first look, when there may be no shell yet
+    term.resize(cols, rows, target)
+
+
+def terminal_keys(text, key, pasted, machine=""):
+    term.keys(text, key, pasted, terminal_shell(machine))
+
+
+def shell_list():
+    return {"machines": [{"id": m["id"], "name": m["name"]} for m in machines.shells()]}
 
 
 def send_call(fn, *args):
@@ -1203,6 +1271,162 @@ def watch_queue():
         time.sleep(1)
 
 
+def map_names():
+    """Address to name, so a source that knows a thing by address joins the same alert."""
+    return {n["address"]: n["name"] for n in netmap.load()["nodes"] if n.get("address")}
+
+
+def gather_env(names, snoozed):
+    found = environment.snapshot()["problems"]
+    items = []
+    for text in found:
+        subject, detail = alerts.from_problem(text)
+        items.append(alerts.item(subject, subject, text if not detail else f"{subject}: {detail.split(':')[0]}",
+                                 detail, snoozed_until=snoozed.get(f"env:{today.digest(text)}", 0)))
+    # What could not be read says nothing about what was wrong there before.
+    alerts.sync("env", items, names, partial=any("could not be read" in p for p in found))
+
+
+def gather_map(names, snoozed):
+    silent, unknown = [], []
+    if any(n["watch"] for n in netmap.load()["nodes"]):
+        silent, unknown = netmap.alarms(network_map())
+    items = []
+    for n in silent:
+        problem = f"{n['name']} does not answer (watched on the Network page)"
+        items.append(alerts.item(n["id"], n["name"], f"{n['name']} does not answer", "Watched on the Network page.",
+                                 snoozed_until=snoozed.get(f"env:{today.digest(problem)}", 0)))
+    alerts.sync("map", items, names, keep=unknown)
+
+
+def gather_today(names, snoozed):
+    # Questions from chats and failed runs are not faults of the lab: they stay on Today only.
+    found = today.findings(HOME, APPROVALS, [], actions.load(), with_snoozed=True)
+    alerts.sync("today", [today_item(f, snoozed) for f in found if not f["id"].startswith(("approval:", "run:"))], names)
+
+
+def today_item(finding, snoozed):
+    key, subject = finding["id"], finding["title"]
+    if key.startswith("health:"):
+        # A health line with a number in it ("30 h old") is the same problem the next day.
+        subject = re.sub(r"\d+", "#", subject.removeprefix("Health check: "))
+        key = f"health:{subject}"
+    return alerts.item(key, subject, finding["title"], finding["detail"], finding["severity"],
+                       snoozed.get(finding["id"], 0))
+
+
+def explain_alert(alert=None, finding=None):
+    """Start a chat about one inbox row or Today finding. The words come from here, never from the page."""
+    view = alerts.view()
+    if alert is None and isinstance(finding, str) and finding.startswith("alert:"):
+        alert = int(finding[6:]) if finding[6:].isdigit() else -1
+    if alert is not None:
+        problem = next((a for a in view["open"] + view["past"] if a["id"] == alert), None)
+    else:
+        found = today.findings(HOME, APPROVALS, all_problems(), actions.load(), with_snoozed=True)
+        problem = next((explain.of_finding(f) for f in found if f["id"] == finding and not f["ask"]), None)
+    if not problem:
+        raise Bad("That alert is gone. Reload the page.")
+    snap = environment.snapshot()
+    said = explain.prompt(problem, snap, view, explain.logs(problem, snap, HOME))
+    return {**chat_send(said, None, "default", careful=True), "title": said.split("\n")[0][:80]}
+
+
+def known_addresses():
+    """What Proxmox and the machines list already account for: a new guest there is not a stranger."""
+    return [i["address"] for i in netmap.known(environment.snapshot()) if i["address"]]
+
+
+def gather_new(names, snoozed):
+    if not discovery.ON:
+        return
+    if network.CONSOLE:
+        try:
+            unifi = discovery.read(HOME, not discovery.load()["since"])   # the history only matters at the first look
+        except (OSError, ValueError, KeyError, TypeError, StopIteration):
+            unifi = None   # the neighbour table still says who is new
+    else:
+        unifi = [], [], []   # nothing to wait for: the neighbour table is all there is
+    data = discovery.look(unifi, discovery.sweep())
+    # One look is enough for a newcomer: it is not a fault that may pass.
+    alerts.sync("new", discovery.alarms(data, known_addresses()), names, seen=alerts.SEEN)
+
+
+def ask_node(ip, command):
+    try:
+        return environment.ssh(ip, command)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def sample():
+    """One round of figures for the trends."""
+    snap = environment.snapshot()
+    up = [h for h in snap["hosts"] if h["state"] == "ok" and h["asked"]]
+    jobs_of = [ask_node(h["ip"], f"pvesh get /nodes/{h['name']}/tasks --typefilter vzdump --limit 10 --output-format json")
+               for h in up]
+    token, rack = notify.secret(".ha_token")[0], config.get("home_assistant", "rack")
+    watts = today.sensor(token, rack) if today.HA and token and rack else None
+    trends.record(trends.readings(snap, kept_machines()["machines"], {h["name"]: ask_node(h["ip"], trends.DRIVES) for h in up},
+                                  watts, trends.last_backup(jobs_of)))
+
+
+def gather_trend(names, snoozed):
+    if trends.due():
+        sample()
+    alerts.sync("trend", trends.alarms(), names)
+
+
+def gather_events(names, snoozed):
+    """Not a source of alerts: it notes what happened, for the timeline."""
+    if not events.due():
+        return
+    now, snap = time.time(), environment.snapshot()
+    found = events.from_boots(snap, now) + events.from_devices(discovery.load()["devices"], now)
+    found += events.from_commits(os.path.join(HOME, "projects"))
+    for h in snap["hosts"]:
+        if h["state"] == "ok" and h["asked"]:
+            found += events.from_apt(h["name"], ask_node(h["ip"], events.APT))
+            found += events.from_backups(h["name"], ask_node(
+                h["ip"], f"pvesh get /nodes/{h['name']}/tasks --typefilter vzdump --limit 50 --output-format json"))
+    try:
+        with open(AUDIT) as f:
+            found += events.from_audit(f.read())
+    except FileNotFoundError:
+        pass
+    events.record(found, now)
+
+
+def timeline(q):
+    now = time.time()
+    try:
+        end = float(q.get("to") or now)
+        return events.view(float(q.get("from") or end - 7 * 86400), end)
+    except ValueError:
+        raise Bad("from and to are times in seconds.")
+
+
+def look_for_trouble():
+    """One round of the inbox: ask every source Backroom has, then tell the phone what changed."""
+    names, snoozed = map_names(), today.snoozes()
+    for gather in (gather_env, gather_map, gather_today, gather_new, gather_trend, gather_events):
+        try:
+            gather(names, snoozed)
+        except Exception as e:   # one source away must not silence the others; its rows stay as they were
+            print(f"alerts, {gather.__name__}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+    alerts.push(lambda title, body: notify.send_one("phone", title, body))
+
+
+def watch_problems():
+    """Also when no page is open."""
+    while True:
+        time.sleep(WATCH_S)
+        try:
+            look_for_trouble()
+        except Exception as e:   # Home Assistant away for a while must not end the watching
+            print(f"alerts: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
 def sub_state(sid, entry):
     if waiting(sid):
         return "needs you"
@@ -1236,15 +1460,47 @@ def chat_sessions():
     return rows
 
 
-def chat_send(text, sid, mode, looking="", model="", effort="", folder=None):
+CAREFUL = os.path.join(CONF, "careful-chats.json")   # chats that read logs: they stay careful when resumed
+
+
+def careful_chats():
+    try:
+        with open(CAREFUL) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def chat_send(text, sid, mode, looking="", model="", effort="", folder=None, careful=False):
+    careful = careful or sid in careful_chats()
     result = chat.send(HOME, cockpit.claude_bin(), text, sid, mode, looking, model, effort,
-                       child=sid in read_subs(), folder=folder)
+                       child=sid in read_subs(), folder=folder, careful=careful)
+    if careful and result["id"] not in careful_chats():
+        write_atomic(CAREFUL, json.dumps(careful_chats()[-199:] + [result["id"]]))
     audit(f"chat message to {result['id']} ({mode}, {model or 'default model'}, {effort or 'default effort'})")
     return result
 
 
 kept_machines = cache.Kept(lambda: machines.snapshot(), 30)
 kept_network = cache.Kept(lambda: network.status(HOME), 60)
+
+
+def network_map():
+    return netmap.view(HOME, kept_machines()["machines"], environment.snapshot())
+
+
+def change_map(what, change, *args):
+    result = action_call(change, *args)
+    audit(f"network map: {what}")
+    return {"ok": True, "result": result}
+
+
+def all_problems():
+    """What Today shows: the Environment's problems, and the watched things of the network map."""
+    found = list(environment.snapshot()["problems"])
+    if any(n["watch"] for n in netmap.load()["nodes"]):
+        found += network_map()["problems"]
+    return found
 
 
 # Added to a page shown inside Backroom: it tells the frame how tall it is, so only the outer page scrolls.
@@ -1358,6 +1614,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, look())
             if url.path == "/mcp":
                 return self.mcp(method, host)
+            if method == "POST" and url.path in ("/api/alerts", "/api/alerts/kuma"):
+                return self.alert_intake(url.path, host)
             body = {}
             if method == "POST":
                 if self.headers.get("X-Backroom") != "1":
@@ -1399,6 +1657,18 @@ class Handler(BaseHTTPRequestHandler):
         if message.get("method") == "tools/call":
             audit(f"mcp {str((message.get('params') or {}).get('name'))[:40]} from {self.client_address[0]}")
         self.reply(200, answer)
+
+    def alert_intake(self, path, host):
+        """Scripts and Uptime Kuma, by their own bearer token. LAN only."""
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 <= length <= alerts.MAX_POST:
+            self.close_connection = True
+            raise Bad("Request too large.", 413)
+        raw = self.rfile.read(length)   # read before any refusal, so the connection stays usable
+        if host == PUBLIC or not alerts.allowed(self.headers.get("Authorization")):
+            raise Bad("Not allowed.", 403)
+        take = alerts.from_kuma if path.endswith("/kuma") else alerts.intake
+        self.reply(200, action_call(take, json.loads(raw), map_names()))
 
     def login(self, user, password):
         now = time.time()
@@ -1444,6 +1714,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/me": lambda: {"user": username()},
             "/api/state": state,
             "/api/env": environment.snapshot,
+            "/api/term/machines": shell_list,
+            "/api/services": services.listing,
+            "/api/lab/assets": lambda: lab_assets.rows(environment.snapshot()),
             "/api/machines": kept_machines,
             "/api/machines/list": machines.listing,
             "/api/notify": notify.status,
@@ -1458,7 +1731,11 @@ class Handler(BaseHTTPRequestHandler):
             "/api/actions": lambda: action_call(actions.catalogue_view),
             "/api/runs": lambda: runs(q),
             "/api/house": lambda: today.house(HOME),
-            "/api/todo": todo.load,
+            "/api/trends": lambda: trends.view(),
+            "/api/events": lambda: timeline(q),
+            "/api/events/at": lambda: trends.values(float(q.get("t") or 0)),
+            "/api/trends/series": lambda: trends.long(q.get("name", "")),
+            "/api/todo": todo.page,
             "/api/todo/plan": lambda: action_call(todo.plan, q["id"]),
             "/api/projects": projects.listing,
             "/api/project": lambda: action_call(projects.get, q["name"]),
@@ -1466,8 +1743,11 @@ class Handler(BaseHTTPRequestHandler):
                 (path, lambda p: given_name(p) or "Session") for path in transcripts()]),
             "/api/project/releases": lambda: action_call(projects.releases, q["name"]),
             "/api/network": kept_network,
+            "/api/netmap": network_map,
+            "/api/discovery": lambda: discovery.found(known_addresses()),
+            "/api/alerts": alerts.view,
             "/api/today": lambda: action_call(lambda: today.view(
-                HOME, APPROVALS, lambda: environment.snapshot()["problems"], actions.load())),
+                HOME, APPROVALS, all_problems, actions.load())),
             "/api/chat/context": lambda: chat.context(HOME, cockpit.claude_bin(), q["id"], q.get("mode", "default"),
                                                       q.get("model", ""), q.get("effort", "")),
         }
@@ -1486,9 +1766,11 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chat/send": lambda: chat_send(b["text"], b.get("id"), b.get("mode", "default"), b.get("looking", ""),
                                             b.get("model", ""), b.get("effort", "")),
             "/api/chat/stop": lambda: stop_chat(b["id"]),
-            "/api/term/screen": lambda: action_call(terminal_screen, b.get("seen", "")),
-            "/api/term/keys": lambda: action_call(term.keys, b.get("text", ""), b.get("key", ""), bool(b.get("pasted"))),
-            "/api/term/resize": lambda: action_call(terminal_resize, b["cols"], b["rows"]),
+            "/api/alerts/explain": lambda: action_call(explain_alert, b.get("id"), b.get("finding")),
+            "/api/term/screen": lambda: action_call(terminal_screen, b.get("seen", ""), b.get("machine", "")),
+            "/api/term/keys": lambda: action_call(terminal_keys, b.get("text", ""), b.get("key", ""), bool(b.get("pasted")),
+                                              b.get("machine", "")),
+            "/api/term/resize": lambda: action_call(terminal_resize, b["cols"], b["rows"], b.get("machine", "")),
             "/api/chat/answer": lambda: answer_ask(b["id"], b["ask"], b["allow"]),
             "/api/service": lambda: control_service(b["name"], b["action"]),
             "/api/jobs/save": lambda: save_job(b["job"], b.get("line"), b["version"]),
@@ -1497,21 +1779,40 @@ class Handler(BaseHTTPRequestHandler):
             "/api/log/clean": lambda: clean_log(b["source"]),
             "/api/history/delete": lambda: delete_old(b["days"], b["count"]),
             "/api/storage/clean": lambda: clean_caches(b["ids"]),
-            "/api/machine/add": lambda: add_machine(b["name"], b["address"], b["user"], b.get("kind", "linux")),
+            "/api/machine/add": lambda: add_machine(b["name"], b["address"], b.get("user", ""), b.get("kind", "linux"),
+                                                    b.get("port", 0), b.get("up", "")),
             "/api/machine/remove": lambda: remove_machine(b["name"]),
             "/api/machine/edit": lambda: edit_machine(b["machine"], b.get("name", ""), b.get("address", ""),
-                                                      b.get("user", ""), b.get("kind", ""), b.get("note", "")),
+                                                      b.get("user", ""), b.get("kind", ""), b.get("note", ""),
+                                                      b.get("port", 0), b.get("up")),
+            "/api/discovery/decide": lambda: change_map(f"{b['mac']} marked {b['verdict']}", discovery.decide,
+                                                        b["mac"], b["verdict"]),
+            "/api/discovery/add": lambda: change_map(f"{b.get('name')} added from the network", discovery.add,
+                                                     b["mac"], b["name"], b["type"], b.get("under", "")),
+            "/api/netmap/save": lambda: change_map(f"{b['node'].get('name')} saved", netmap.save, b["node"]),
+            "/api/netmap/add": lambda: change_map(f"{len(b['refs'])} added from the list", netmap.place,
+                                                 b["refs"], b.get("under") or "", environment.snapshot()),
+            "/api/netmap/entry": lambda: change_map(f"{b['entry'].get('name')} listed", netmap.save_entry, b["entry"]),
+            "/api/netmap/forget": lambda: change_map(f"{b['ref']} off the list", netmap.forget_entry, b["ref"]),
+            "/api/netmap/remove": lambda: change_map(f"node {b['id']} removed", netmap.remove, b["id"]),
+            "/api/netmap/import": lambda: change_map("imported from UniFi", netmap.bring_in, HOME, b.get("clients") is True),
             "/api/machine/restore": lambda: restore_machine(b["name"]),
+            "/api/services/add": lambda: change_service(f"service {b['name']} added", services.add, **service_fields(b)),
+            "/api/services/edit": lambda: change_service(f"service {b['service']} changed", services.edit, b["service"],
+                                                         **service_fields(b)),
+            "/api/services/remove": lambda: change_service(f"service {b['name']} removed", services.remove, b["name"]),
+            "/api/services/restore": lambda: change_service(f"service {b['name']} put back", services.restore, b["name"]),
             "/api/mcpserver/add": lambda: add_mcp(b["name"], b["url"], b.get("key", ""), b.get("header", "")),
             "/api/mcpserver/remove": lambda: remove_mcp(b["name"]),
             "/api/permissions/save": lambda: save_permissions(b["rules"], b.get("mode", ""), b["version"]),
             "/api/account": lambda: self.change_login(b),
             "/api/actions/run": lambda: {"run": action_call(actions.start, b["id"], b.get("input"),
                                                             username(), b.get("confirm") is True)},
-            "/api/todo/add": lambda: action_call(todo.add, b["title"], b.get("detail", ""), b["kind"]),
+            "/api/todo/add": lambda: action_call(todo.add, b["title"], b.get("detail", ""), b["kind"], project=b.get("project", ""),
+                                                **{k: b[k] for k in ("priority", "area", "machine", "done_when", "how", "model") if k in b}),
             "/api/todo/status": lambda: action_call(todo.set_status, b["id"], b["status"]),
             "/api/todo/delete": lambda: action_call(todo.delete, b["id"]),
-            "/api/todo/run": lambda: action_call(todo.run, b["id"], lambda text: chat_send(text, None, "default")),
+            "/api/todo/run": lambda: action_call(todo.run, b["id"], lambda text, mode="default", **o: chat_send(text, None, mode, **o)),
             "/api/todo/review": todo.start_review,
             "/api/projects/sync": projects.start_sync,
             "/api/github/login": lambda: audit("github sign-in started") or action_call(github.login),
@@ -1525,9 +1826,11 @@ class Handler(BaseHTTPRequestHandler):
                 b.get("what", ""), b.get("message", "")),
             "/api/project/task": lambda: action_call(projects.set_task, b["name"], b["task"], b["status"], "you"),
             "/api/project/favourite": lambda: action_call(projects.set_favourite, b["name"], b["on"] is True),
+            "/api/project/hide": lambda: action_call(projects.set_hidden, b["name"], b["on"] is True),
             "/api/project/pin": lambda: action_call(projects.set_pin, b["name"], b["path"], b["on"] is True),
             "/api/project/add": lambda: action_call(projects.add, b["name"], b.get("about", "")),
             "/api/today/snooze": lambda: action_call(today.snooze, b["id"], b["days"]),
+            "/api/alerts/snooze": lambda: action_call(alerts.snooze, b["id"], b["days"]),
             "/api/notify/chat": lambda: send_call(notify.use_telegram_chat, int(b["id"])),
             "/api/notify/test": lambda: send_call(notify.send_one, b["channel"], "Backroom: test",
                                                   "This is a test from Backroom."),
@@ -1577,6 +1880,8 @@ def save_tasks(path, tasks):
 def open_session(sid):
     if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", sid):
         raise Bad("Bad session id.", 400)
+    if sid in careful_chats():   # in a terminal, settings.json would let commands run unasked
+        raise Bad("This chat read logs, so it stays in the panel, where every command asks first.", 409)
     audit(f"session {sid} opened in tmux")
     return cockpit.open_session(sid)
 
@@ -1634,6 +1939,7 @@ def serve():
     # Handshake in the request thread, so one stalled client cannot block the rest.
     server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=watch_queue, daemon=True).start()
+    threading.Thread(target=watch_problems, daemon=True).start()
     cache.keep_warm()
     print(f"Backroom on https://{NAMES[0]}:{PORT}", flush=True)
     server.serve_forever()

@@ -6,7 +6,9 @@ import subprocess
 import sys
 import time
 
-REPOS = ("projects/*", "homelab", "apps/*", "wt/*")
+import config
+
+REPOS = ("projects/*", config.notes(), "apps/*", "wt/*")
 BUILD_TOOLS = ("esphome", "platformio", "pio")
 
 # id: (label, what removing it costs, folders under home, needs the build tools to be idle)

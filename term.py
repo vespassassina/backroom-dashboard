@@ -1,4 +1,4 @@
-"""The Terminal page: one shell, held by a private tmux server.
+"""The Terminal page: a shell on this box and one per SSH machine, held by a private tmux server.
 
 tmux does the terminal emulation, so the page only draws text and sends keys, and the shell
 survives a Backroom restart. The chat may type a command here; only the user presses Enter.
@@ -14,6 +14,14 @@ import actions
 SCROLLBACK = 1000   # lines the page gets above the screen
 KEY = re.compile(r"Enter|BSpace|Tab|BTab|Escape|Up|Down|Left|Right|Home|End|PPage|NPage|DC|IC|F([1-9]|1[0-2])"
                  r"|C-(Space|[a-z\[\]\\])|M-([a-zA-Z0-9.]|BSpace)")
+LOCAL = "term"      # the shell on this box; the only one the chat can read or type in
+# Stays after ssh ends, so the reason can be read and nothing reconnects in a loop.
+SSH = """while :; do
+ssh -t -o ConnectTimeout=10 -o ServerAliveInterval=30 -- "$@"
+code=$?
+echo; echo "Connection to $1 closed (ssh code $code). Press Enter to connect again."
+read -r _ || exit
+done"""
 
 
 def tmux(*args, stdin=None):
@@ -28,51 +36,62 @@ def tmux(*args, stdin=None):
     return done.stdout
 
 
-def ensure():
+def arguments(target):
+    return [target] if isinstance(target, str) else list(target)
+
+
+def session(target):
+    """The tmux session for an SSH target (user@address, or that and a command), or for this box when there is none."""
+    return "ssh-" + hashlib.sha256(" ".join(arguments(target)).encode()).hexdigest()[:10] if target else LOCAL
+
+
+def ensure(target=""):
     """Start the shell if there is none (first use, or after `exit`). True when it was started."""
+    name = session(target)
     try:
-        tmux("has-session", "-t", "=term")
+        tmux("has-session", "-t", f"={name}")
         return False
     except actions.Refused:
+        command = ["sh", "-c", SSH, "sh", *arguments(target)] if target else ["exec bash -l"]
         tmux("start-server", ";", "set", "-g", "history-limit", "5000", ";",
              "set", "-g", "default-terminal", "screen-256color", ";",
-             "new-session", "-d", "-s", "term", "-x", "100", "-y", "30", "-c", actions.home(), "exec bash -l")
+             "new-session", "-d", "-s", name, "-x", "100", "-y", "30", "-c", actions.home(), *command)
         return True
 
 
-def info(what):
-    return tmux("display-message", "-p", "-t", "term:", what).strip()
+def info(what, target=""):
+    return tmux("display-message", "-p", "-t", f"{session(target)}:", what).strip()
 
 
-def screen(seen=""):
+def screen(seen="", target=""):
     """History and screen with colours, and where the cursor is. Nothing again if unchanged."""
-    text = tmux("capture-pane", "-p", "-e", "-t", "term:", "-S", f"-{SCROLLBACK}").removesuffix("\n")
-    x, y, shown, history = (int(n) for n in info("#{cursor_x} #{cursor_y} #{cursor_flag} #{history_size}").split())
+    text = tmux("capture-pane", "-p", "-e", "-t", f"{session(target)}:", "-S", f"-{SCROLLBACK}").removesuffix("\n")
+    x, y, shown, history = (int(n) for n in info("#{cursor_x} #{cursor_y} #{cursor_flag} #{history_size}", target).split())
     cursor = [min(history, SCROLLBACK) + y, x] if shown else None
     mark = hashlib.sha256(f"{cursor}\n{text}".encode()).hexdigest()[:16]
     return {"mark": mark} if mark == seen else {"mark": mark, "text": text, "cursor": cursor}
 
 
-def resize(cols, rows):
-    tmux("resize-window", "-t", "term:", "-x", str(max(20, min(int(cols), 300))),
+def resize(cols, rows, target=""):
+    tmux("resize-window", "-t", f"{session(target)}:", "-x", str(max(20, min(int(cols), 300))),
          "-y", str(max(5, min(int(rows), 100))))
 
 
-def paste(text, bracketed=False):
+def paste(text, bracketed=False, target=""):
     # Through a buffer: tmux would read some text given as an argument as its own commands.
     tmux("load-buffer", "-b", "br", "-", stdin=text)
-    tmux("paste-buffer", "-d", "-r", *(["-p"] if bracketed else []), "-b", "br", "-t", "term:")
+    tmux("paste-buffer", "-d", "-r", *(["-p"] if bracketed else []), "-b", "br", "-t", f"{session(target)}:")
 
 
-def keys(text="", key="", pasted=False):
+def keys(text="", key="", pasted=False, target=""):
     """What the user typed on the page."""
     if key:
         if not KEY.fullmatch(key):
             raise actions.Refused("Unknown key.")
-        tmux("send-keys", "-t", "term:", key)
+        tmux("send-keys", "-t", f"{session(target)}:", key)
     elif text:
         text = str(text)[:100_000]
-        paste(text.replace("\r\n", "\r").replace("\n", "\r"), pasted)
+        paste(text.replace("\r\n", "\r").replace("\n", "\r"), pasted, target)
 
 
 def at_a_prompt():

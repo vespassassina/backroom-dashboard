@@ -18,6 +18,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 import actions
+import config
 import github
 import tracker
 
@@ -125,7 +126,7 @@ def structure(paths):
 # ---- sync
 
 def github_repos():
-    fields = "name,nameWithOwner,url,description,pushedAt,isArchived,visibility,latestRelease,issues,pullRequests"
+    fields = "name,nameWithOwner,url,description,createdAt,pushedAt,isArchived,visibility,latestRelease,issues,pullRequests"
     if not github.connected():
         return []   # folders on this machine are still synced
     return [repo for owner in github.chosen() or [""]
@@ -180,7 +181,7 @@ def local_folders():
     """(path, GitHub repo name or "", on GitHub as the owner's) for each project folder on this box."""
     root = os.path.join(actions.home(), "projects")
     folders = [os.path.join(root, n) for n in sorted(os.listdir(root))] if os.path.isdir(root) else []
-    folders += [p for p in (os.path.join(actions.home(), "homelab"),) if os.path.isdir(p)]
+    folders += [p for p in (os.path.join(actions.home(), config.notes()),) if os.path.isdir(p)]
     for folder in filter(os.path.isdir, folders):
         head = subprocess.run(["git", "-c", f"safe.directory={folder}", "-C", folder, "remote", "get-url", "origin"],
                               capture_output=True, text=True, timeout=20).stdout.strip()
@@ -201,7 +202,7 @@ def sync(repos=github_repos, docs=github_docs, folders=local_folders):
             continue
         release = repo.get("latestRelease") or {}
         info = {"full": repo["nameWithOwner"], "url": repo["url"], "description": repo.get("description") or "",
-                "pushed": repo.get("pushedAt"), "archived": repo.get("isArchived", False),
+                "pushed": repo.get("pushedAt"), "created": repo.get("createdAt"), "archived": repo.get("isArchived", False),
                 "visibility": repo.get("visibility", ""), "release": release.get("tagName", ""),
                 "released": release.get("publishedAt", ""), "release_url": release.get("url", ""),
                 "issues": (repo.get("issues") or {}).get("totalCount", 0),
@@ -263,18 +264,22 @@ def activity(info, report):
     return "active" if days <= 14 else "quiet" if days <= 60 else "dormant"
 
 
+def epoch(stamp):
+    """GitHub's ISO time in seconds; 0 where there is none."""
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() if stamp else 0
+
+
 def updated(info, report):
     """The newest of: a push to GitHub, a commit here, an agent's report."""
-    pushed = info.get("pushed")
-    return max(datetime.fromisoformat(pushed.replace("Z", "+00:00")).timestamp() if pushed else 0,
-               info.get("committed") or 0, report["at"] if report else 0)
+    return max(epoch(info.get("pushed")), info.get("committed") or 0, report["at"] if report else 0)
 
 
 def view(row, report):
     info, local, edits = (json.loads(row[k]) for k in ("info", "local", "edits"))
     info.update(edits)
     return dict(info, name=row["name"], local=local, on_github=bool(info.get("full")),
-                activity=activity(info, report), report=report, updated=updated(info, report))
+                activity=activity(info, report), report=report, updated=updated(info, report),
+                owner=info.get("full", "").split("/")[0], created=epoch(info.get("created")))
 
 
 def listing():
@@ -288,6 +293,13 @@ def listing():
             p.pop(big, None)
     items.sort(key=lambda p: (not p.get("favourite"), -p["updated"]))
     return {"projects": items, "sync": json.loads(synced[0]) if synced else None}
+
+
+def folder(name):
+    """The first folder on this box that holds the project, or None."""
+    with connect() as db:
+        row = db.execute("SELECT local FROM projects WHERE key = ?", (str(name).lower(),)).fetchone()
+    return next((c["path"] for c in json.loads(row[0]) if os.path.isdir(c["path"])), None) if row else None
 
 
 def find(db, name):
@@ -383,17 +395,26 @@ def edit(name, about=None, sprint=None, note=None):
     return "Saved."
 
 
-def set_favourite(name, on):
-    """Kept with the other edits, so a sync does not lose it."""
+def set_flag(name, flag, on):
+    """A yes/no of the user's, kept with the other edits so a sync does not lose it."""
     with connect() as db:
         row = find(db, name)
         edits = json.loads(row["edits"])
         if on:
-            edits["favourite"] = True
+            edits[flag] = True
         else:
-            edits.pop("favourite", None)
+            edits.pop(flag, None)
         db.execute("UPDATE projects SET edits = ? WHERE key = ?", (json.dumps(edits), row["key"]))
+
+
+def set_favourite(name, on):
+    set_flag(name, "favourite", on)
     return "Added to favourites." if on else "Removed from favourites."
+
+
+def set_hidden(name, on):
+    set_flag(name, "hidden", on)
+    return "Hidden. Choose Show: hidden to bring it back." if on else "Shown again."
 
 
 def set_pin(name, path, on):

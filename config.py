@@ -39,6 +39,11 @@ def rows(section):
     return DATA.get(section, [])
 
 
+def notes():
+    """The folder under home with your home lab notes, scripts and logs."""
+    return get("server", "notes", "lab").strip("/")
+
+
 def lan_address():
     """This machine's address on its network, "" when it has none. Nothing is sent."""
     try:

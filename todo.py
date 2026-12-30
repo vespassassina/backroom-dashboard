@@ -15,10 +15,16 @@ import uuid
 from contextlib import contextmanager
 
 import actions
+import chat
+import config
 
 APP = os.path.dirname(os.path.abspath(__file__))
 KINDS = ("task", "fix", "review")
 STATUSES = ("open", "done")
+PRIORITIES = ("normal", "high", "low")
+AREAS = ("", "Home Assistant", "Proxmox", "Docker", "NAS", "Network", "Media", "Energy", "Backroom", "Other")
+# How Run may work on it: the chat settings behind each choice, so it is enforced and not only asked for.
+HOW = {"normal": {}, "ask": {"careful": True}, "plan": {"mode": "plan"}}
 MAX_NEW = 8               # per review, so one odd answer cannot flood the list
 SCHEMA = {"type": "object", "required": ["add", "done", "note"], "properties": {
     "add": {"type": "array", "items": {"type": "object", "required": ["title", "detail", "kind"], "properties": {
@@ -66,14 +72,29 @@ def one_line(text, limit):
     return " ".join(text.split())[:limit]
 
 
-def new_item(title, detail, kind, source, project=""):
+def block(text, limit):
+    """Like one_line, but the lines stay: details are often a list."""
+    if not isinstance(text, str):
+        raise actions.Refused("Text expected.")
+    return "\n".join(line.rstrip() for line in text.strip().splitlines())[:limit]
+
+
+def extras(priority="normal", area="", machine="", done_when="", how="normal", model=""):
+    """What the popup adds, checked. It goes into the instruction and the chat settings."""
+    if priority not in PRIORITIES or area not in AREAS or how not in HOW or model not in chat.MODELS:
+        raise actions.Refused("Bad priority, area, way of working or model.")
+    return {"priority": priority, "area": area, "machine": one_line(machine, 60),
+            "done_when": block(done_when, 600), "how": how, "model": model}
+
+
+def new_item(title, detail, kind, source, project="", **more):
     title = one_line(title, 120)
     if not title:
         raise actions.Refused("Give it a title.")
     if kind not in KINDS:
         raise actions.Refused("Kind must be task, fix or review.")
-    return {"id": uuid.uuid4().hex[:8], "title": title, "detail": one_line(detail, 600), "kind": kind,
-            "source": source, "status": "open", "added": time.time(), "done": None, "session": None, "note": "", "project": project}
+    return {"id": uuid.uuid4().hex[:8], "title": title, "detail": block(detail, 4000), "kind": kind,
+            "source": source, "status": "open", "added": time.time(), "done": None, "session": None, "note": "", "project": one_line(project, 100), **extras(**more)}
 
 
 def find(data, iid):
@@ -83,11 +104,24 @@ def find(data, iid):
     raise actions.Refused("No such item.", 404)
 
 
-def add(title, detail="", kind="task", source="you", project=""):
+def add(title, detail="", kind="task", source="you", project="", **more):
     with locked() as data:
-        item = new_item(title, detail, kind, source, project)
+        item = new_item(title, detail, kind, source, project, **more)
         data["items"].append(item)
     return item
+
+
+def running(item):
+    """Whether the item's chat is still answering. Only the server that started it knows."""
+    return bool(item.get("session")) and chat.busy(item["session"])
+
+
+def page():
+    """The list as the page shows it."""
+    data = load()
+    for item in data["items"]:
+        item["running"] = running(item)
+    return data
 
 
 def listing(status="open"):
@@ -120,10 +154,38 @@ def delete(iid):
         data["items"].remove(find(data, iid))
 
 
+def folder_of(item):
+    """Where the project of an item lives on this box, or None."""
+    import projects   # it imports this module
+    return projects.folder(item["project"]) if item.get("project") else None
+
+
 def prompt_for(item):
-    return (f"Work on this item from the Backroom to-do list ({item['kind']}): {item['title']}\n{item['detail']}\n"
-            "Check the current state first: the item may be out of date. Follow CLAUDE.md, and ask before "
-            "changing anything that needs asking.")
+    about = [f"{label}: {item[key]}" for key, label in (("priority", "Priority"), ("project", "Project"),
+             ("area", "Area"), ("machine", "Machine")) if item.get(key) and item[key] != "normal"]
+    folder = folder_of(item)
+    if folder:
+        about.append(f"Project folder: {folder}")
+    lines = [f"Work on this item from the Backroom to-do list ({item['kind']}): {item['title']}", item["detail"], *about]
+    if item.get("done_when"):
+        lines.append(f"Done when: {item['done_when']}")
+    if item.get("how", "normal") == "normal":   # the other two cannot write to the list
+        lines.append(f"When you finish, update the list with the backroom tools: todo_status done for id {item['id']} "
+                     "only if it is really done, otherwise todo_edit with a short note on what is left.")
+    lines.append("Check the current state first: the item may be out of date. Follow CLAUDE.md, and ask before "
+                 "changing anything that needs asking.")
+    return "\n".join(line for line in lines if line)
+
+
+def chat_options(item):
+    """The chat settings Run uses, only those that differ from the defaults."""
+    out = dict(HOW.get(item.get("how", "normal"), {}))
+    if item.get("model"):
+        out["model"] = item["model"]
+    folder = folder_of(item)
+    if folder:
+        out["folder"] = folder
+    return out
 
 
 def unasked():
@@ -146,13 +208,17 @@ def unasked():
 def plan(iid):
     """What Run would do, shown before it does it."""
     item = find(load(), iid)
-    return {"prompt": prompt_for(item), "unasked": unasked()}
+    held = item.get("how", "normal") != "normal"   # ask and plan override what the settings allow
+    return {"prompt": prompt_for(item), "unasked": [] if held else unasked(), "how": item.get("how", "normal"),
+            "model": item.get("model", ""), "folder": folder_of(item)}
 
 
 def run(iid, send):
     """Start a chat on the item. What it may do without asking is up to the Claude settings, see unasked()."""
     item = find(load(), iid)
-    sid = send(prompt_for(item))["id"]
+    if running(item):
+        raise actions.Refused("It is already running.")
+    sid = send(prompt_for(item), **chat_options(item))["id"]
     with locked() as data:
         find(data, iid)["session"] = sid
     return {"id": sid, "title": item["title"]}
@@ -167,7 +233,7 @@ def facts():
                            environment.snapshot()["problems"], actions.load())
     out = ["FINDINGS NOW:"] + [f"- {f['title']}: {f['detail']}" for f in found]
     try:
-        with open(os.path.join(home, "homelab/docs/ARCHITECTURE.md")) as f:
+        with open(os.path.join(home, config.notes(), "docs/ARCHITECTURE.md")) as f:
             out += ["OPEN ITEMS IN THE DOCS:", f.read().partition("\n## Open items")[2][:4000]]
     except OSError:
         pass

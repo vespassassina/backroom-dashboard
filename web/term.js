@@ -69,15 +69,31 @@ function termDraw(out, data) {
   }));
 }
 
+// Which shell the Terminal page shows: '' is this box, else a machine id.
+const TERM_AT = {get: () => sessionStorage.getItem('term.machine') || '', set: id => sessionStorage.setItem('term.machine', id)};
+// A guest or container shell is not on the list of machines: its name comes along.
+function openShell(id, name) { TERM_AT.set(id); if (name) sessionStorage.setItem('term.name', name); show('Terminal') }
+// The ids of the machines with a shell. None from outside, where the server refuses the terminal.
+const shellIds = () => fetch('/api/term/machines').then(r => r.ok ? r.json() : {machines: []})
+  .then(d => new Set(d.machines.map(m => m.id))).catch(() => new Set());
+
 views.Terminal = async () => {
+  const {machines} = await api('term/machines').catch(() => ({machines: []}));
+  // machines is empty from outside, where there is no shell at all.
+  if (machines.length && /^(guest|ct):/.test(TERM_AT.get())) machines.push({id: TERM_AT.get(), name: sessionStorage.getItem('term.name') || TERM_AT.get()});
+  const at = machines.find(m => m.id == TERM_AT.get()), machine = at ? at.id : '';
+  const pick = h('select', {'aria-label': 'Which machine', onchange: e => openShell(e.target.value)},
+    h('option', {value: ''}, 'This box'), machines.map(m => h('option', {value: m.id}, m.name)));
+  pick.value = machine;
   const out = h('div', {class: 'term', 'aria-label': 'Terminal output'});
   const input = h('textarea', {class: 'term-in', 'aria-label': 'Terminal input', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', rows: 1});
-  const note = h('p', {class: 'dim'}, 'A shell on this box, as user claude. The chat can type a command here; it runs only when you press Enter.');
+  const note = h('p', {class: 'dim'}, at ? `A shell on ${at.name}, over SSH. The chat cannot read or type here. Type exit to disconnect.`
+    : 'A shell on this machine, as the Backroom user. The chat can type a command here; it runs only when you press Enter.');
   let mark = '', size = '', timer, dead = false, queue = Promise.resolve(), busy = false;
 
   const fail = e => { dead = true; clearTimeout(timer); put(note, e.message); note.className = 'bad' };
   async function post(path, body) {
-    const r = await fetch('/api/term/' + path, {method: 'POST', headers: {'X-Backroom': '1', 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const r = await fetch('/api/term/' + path, {method: 'POST', headers: {'X-Backroom': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({...body, machine})});
     const d = await r.json();
     if (r.status == 401) { login(); throw new Error('Sign in') }
     if (!r.ok) throw new Error(d.error);
@@ -143,5 +159,5 @@ views.Terminal = async () => {
   const bar = h('div', {class: 'btns term-keys'}, [['Enter', 'Enter'], ['Tab', 'Tab'], ['Ctrl+C', 'C-c'], ['↑', 'Up'], ['↓', 'Down'], ['Esc', 'Escape']]
     .map(([label, key]) => btn(label, () => { send({key}); input.focus({preventScroll: true}) })));
   setTimeout(() => { loop(); input.focus({preventScroll: true}) }, 0);
-  return [note, h('div', {class: 'term-box'}, out, input), bar];
+  return [machines.length ? h('p', {class: 'term-pick'}, h('label', {}, 'Shell on ', pick)) : null, note, h('div', {class: 'term-box'}, out, input), bar];
 };

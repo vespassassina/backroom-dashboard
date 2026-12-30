@@ -92,7 +92,7 @@ def read_sessions(project_paths: list[str] | None = None) -> list[dict]:
     """One record per transcript file.
 
     `cwd` says where Claude was started, which on this box is nearly always
-    ~/homelab even when the work is about another project. So also record
+    one notes folder even when the work is about another project. So also record
     which project directories the session actually wrote in; that is what
     attributes a session to a project.
     """
@@ -366,7 +366,7 @@ def docs_freshness(path: Path, activity: float, now: float) -> list[dict]:
 
 
 # A session belongs to the project it worked in, not the one it talked about.
-# Prose mentions were tried and dropped: ~/homelab scores 152 in every
+# Prose mentions were tried and dropped: the notes folder scores high in every
 # transcript purely because its CLAUDE.md is echoed into the context.
 W_EDIT = 10    # a file_path passed to Edit/Write
 W_WORK = 3     # the project path anywhere in a tool input (heredocs, bash)

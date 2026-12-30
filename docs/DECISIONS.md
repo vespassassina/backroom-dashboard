@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-30 The lab is found, not listed
+
+Nodes, guests and containers come from the Proxmox cluster itself, so `[[guests]]` and `[pages]` are gone: one
+reachable node in `[[nodes]]` is enough. The web pages in `[[links]]` are now the services, and their page opens from
+the map. Looking for new devices is off until `[network] discover = true`: it sends a packet to every address of the
+subnet, which nobody should get by installing. Left out of this copy: figures and logs from one person's own Zigbee
+and heating scripts. Your own check can post to `/api/alerts` with `post_alerts.py`.
+
 ## 2026-12-28 The chat types in the terminal, the user runs
 
 The Terminal page is a real shell. The chat may read it and type one line, never press Enter, so a command is

@@ -1,13 +1,13 @@
 // Today: the home page. What needs you, the house at a glance, quick actions and links.
 const TODAY = {open: null, all: false};   // finding shown in full; every conversation listed
-const FINDING_ICONS = [['approval:', 'assist'], ['env:', 'lab'], ['health', 'alert'],
+const FINDING_ICONS = [['approval:', 'assist'], ['alert:', 'alert'], ['env:', 'lab'], ['health', 'alert'],
   ['disk', 'disk'], ['unit:', 'log'], ['run:', 'action']];
 const findingIcon = f => (FINDING_ICONS.find(([p]) => f.id.startsWith(p)) || [0, 'today'])[1];
 const SNOOZE = [[1, 'Remind me tomorrow'], [7, 'Remind me in a week']];
 let homeTimer;
 
 views.Today = async () => {
-  const [d, cat, runs, chats] = await Promise.all([api('today'), api('actions'), api('runs').catch(() => ({runs: []})), api('chat/sessions').catch(() => [])]);
+  const [d, cat] = await Promise.all([api('today'), api('actions')]);
   const names = Object.fromEntries(cat.actions.map(a => [a.id, a.name]));
   const f = d.findings;
   badge(f.length);
@@ -27,14 +27,20 @@ views.Today = async () => {
       open ? findingBody(x, names) : null);
   });
   const quick = d.quick.length ? d.quick.map(id => cat.actions.find(a => a.id == id)).filter(Boolean) : cat.actions.slice(0, 5);
-  return [head, needs, houseTiles(), networkTiles(),
+  return [head, needs, houseTiles(), trendTiles(), networkTiles(),
     h('h2', {class: 'sec'}, 'Do'), h('div', {class: 'quick'}, quick.map(a =>
       h('button', {type: 'button', class: 'btn', onclick: () => openAction(a.id)}, icon(a.icon), a.name))),
-    openLinks(),
-    h('div', {class: 'home-two'},
-      h('section', {class: 'card'}, recentChats(chats)),
-      h('section', {class: 'card'}, h('h2', {}, 'Done by itself'),
-        runs.runs.length ? runs.runs.slice(0, 6).map(r => runRow(r, names[r.action] || r.action)) : h('p', {class: 'dim'}, 'Nothing has run yet.')))];
+    openLinks()];
+};
+
+// What has been said and done: the conversations, and what ran by itself.
+views.Recent = async () => {
+  const [cat, runs, chats] = await Promise.all([api('actions'), api('runs').catch(() => ({runs: []})), api('chat/sessions').catch(() => [])]);
+  const names = Object.fromEntries(cat.actions.map(a => [a.id, a.name]));
+  return h('div', {class: 'home-two'},
+    h('section', {class: 'card'}, recentChats(chats)),
+    h('section', {class: 'card'}, h('h2', {}, 'Done by itself'),
+      runs.runs.length ? runs.runs.slice(0, 20).map(r => runRow(r, names[r.action] || r.action)) : h('p', {class: 'dim'}, 'Nothing has run yet.')));
 };
 
 // One tile: a label, the value and a line under it. It opens the page that says more.
@@ -80,6 +86,44 @@ function houseTiles() {
   return [h('h2', {class: 'sec'}, 'House now'), power, machines, empty];
 }
 
+// The line of one series, stretched to its box. The scale is its own range, never narrower than a few units,
+// so a figure that only wobbles stays a flat line.
+function spark(points, cls) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
+  const t0 = points[0][0], span = points[points.length - 1][0] - t0 || 1, v = points.map(p => p[1]);
+  const low = Math.min(...v), room = Math.max(Math.max(...v) - low, 4);
+  svg.setAttribute('viewBox', '0 0 100 30'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', cls || 'spark');
+  svg.setAttribute('aria-hidden', 'true');
+  line.setAttribute('points', points.map(([t, y]) => `${(100 * (t - t0) / span).toFixed(1)},${(28 - 26 * (y - low) / room).toFixed(1)}`).join(' '));
+  svg.append(line); return svg;
+}
+
+const trendValue = (v, unit) => unit == '%' ? `${Math.round(v)} %` : unit == 'offline' ? `${Math.round(v)} offline` : `${Math.round(v)} ${unit}`;
+
+// Thirty days of one series, with its lowest and highest.
+async function openTrend(t) {
+  const box = h('div', {}, h('p', {class: 'dim'}, 'Reading…'));
+  sheet(t.label, box);
+  try {
+    const {points} = await api('trends/series?name=' + encodeURIComponent(t.series));
+    const v = points.map(p => p[1]), day = s => new Date(s * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+    put(box, t.note ? h('p', {class: 'bad'}, t.note) : null, points.length < 2 ? h('p', {class: 'dim'}, 'Not enough figures yet for a line.') : [
+      spark(points, 'spark long'), h('p', {class: 'dim spread'}, h('span', {}, day(points[0][0])), h('span', {}, day(points[points.length - 1][0]))),
+      h('p', {}, `Now ${trendValue(t.value, t.unit)} · lowest ${trendValue(Math.min(...v), t.unit)} · highest ${trendValue(Math.max(...v), t.unit)}`)]);
+  } catch (e) { put(box, h('p', {class: 'bad'}, e.message)) }
+}
+
+// The last week of what matters, one tile each.
+function trendTiles() {
+  const box = h('div', {class: 'tiles'}), title = h('h2', {class: 'sec', hidden: true}, 'The last 7 days');
+  api('trends').then(d => {
+    title.hidden = !d.tiles.length;
+    put(box, d.tiles.map(t => h('button', {type: 'button', class: 'tile ' + t.state, title: t.note || null, onclick: () => openTrend(t)},
+      h('small', {}, t.label), h('b', {}, trendValue(t.value, t.unit)), t.points.length > 1 ? spark(t.points) : h('small', {class: 'dim'}, 'collecting'))));
+  }).catch(() => { title.hidden = false; put(box, h('p', {class: 'bad'}, 'The trends could not be read.')) });
+  return [title, box];
+}
+
 // Network security from UniFi and the Cloudflare tunnel. The server asks them every 5 minutes.
 function networkTiles() {
   const box = h('div', {class: 'tiles'});
@@ -107,9 +151,8 @@ function networkTiles() {
 
 // The web pages of the home, coloured by group.
 function openLinks() {
-  const COLOURS = {Media: 'media', Apps: 'apps', 'Smart home': 'smarthome'};
-  return later('env', d => !d.links.length ? [] : [h('h2', {class: 'sec'}, 'Open'), h('div', {class: 'open-links'}, d.links.map(l =>
-    h('a', {class: COLOURS[l.group] || '', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.note}, l.name)))]);
+  return later('env', d => !d.services.length ? [] : [h('h2', {class: 'sec'}, 'Open'), h('div', {class: 'open-links'}, d.services.map(l =>
+    h('a', {class: GROUP_CLASS[l.group] || '', href: l.url, target: '_blank', rel: 'noopener noreferrer', title: l.note}, l.name)))]);
 }
 
 // The newest conversations; picking one reopens it in the chat panel. Automatic runs only show with all of them.
@@ -122,7 +165,7 @@ function recentChats(chats) {
       return h('button', {type: 'button', class: 'recent', onclick: () => openChat && openChat(id, title)},
         h('span', {}, title), h('small', {class: 'dim'}, r.when.startsWith(today) ? r.when.slice(11) : r.when.slice(5, 10)));
     }) : h('p', {class: 'dim'}, 'No conversations yet.'),
-    chats.length > 8 || own.length < chats.length ? h('button', {type: 'button', class: 'link', onclick: () => { TODAY.all = !TODAY.all; show('Today') }},
+    chats.length > 8 || own.length < chats.length ? h('button', {type: 'button', class: 'link', onclick: () => { TODAY.all = !TODAY.all; show('Recent') }},
       TODAY.all ? 'Show fewer' : `Show all (${chats.length})`) : null];
 }
 
@@ -142,7 +185,8 @@ function findingBody(f, names) {
       h('button', {type: 'button', class: 'btn', onclick: e => answer(false, e)()}, 'Deny')),
     f.actions.length ? h('div', {class: 'btns'}, f.actions.map(id => btn(names[id] || id, () => openAction(id), f.actions[0] == id ? 'main' : '', 'play'))) : null,
     h('div', {class: 'btns'}, SNOOZE.map(([days, label]) => btn(label, () => snooze(days), 'quiet')),
-      btn('Ask Claude about this', () => askClaude(`About this finding: ${f.title}. `), 'quiet', 'assist')));
+      f.ask ? btn('Ask Claude about this', () => askClaude(`About this finding: ${f.title}. `), 'quiet', 'assist')
+        : explainButton({finding: f.id})));
 }
 
 function runRow(r, name) {

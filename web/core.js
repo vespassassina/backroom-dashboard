@@ -47,6 +47,7 @@ const PATHS = {
 };
 // Names the actions file uses for its icons.
 Object.assign(PATHS, {house: PATHS.home, water: PATHS.drop, container: PATHS.box, mail: PATHS.mail,
+  layers: 'M12 4l9 5-9 5-9-5zM3 14l9 5 9-5', crate: 'M3 7h18v10H3zM7 10v4M12 10v4M17 10v4',
   restart: 'M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4', power: 'M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0',
   thermostat: 'M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z'});
 const SVG = 'http://www.w3.org/2000/svg';

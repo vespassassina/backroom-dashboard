@@ -16,13 +16,13 @@ const card = (t, v, ...more) => h('div', {class: 'card'}, h('small', {}, t), h('
 const EFFECT = {'claude-remote': 'Claude sessions from your phone and other devices stop, maybe the one you are using.',
   cron: 'No scheduled job runs while it is stopped.', ssh: 'Nobody can sign in to this box over SSH.'};
 
-views.Services = async () => {
+views['Box services'] = async () => {
   const d = await api('overview');
   const control = async (u, action, e) => {
     if ((action == 'stop' || action == 'disable') && !confirm(`${action == 'stop' ? 'Stop' : 'Turn off autostart for'} ${u.name}?\n\n${EFFECT[u.name] || ''}${action == 'disable' ? ' This applies from the next restart of the box.' : ''}`)) return;
     e.target.disabled = true;
     try { await api('service', {name: u.name, action}); say({start: 'Started', stop: 'Stopped', enable: 'Autostart on', disable: 'Autostart off'}[action] + ': ' + u.name) } catch (x) {}
-    if (view == 'Services') show('Services');
+    if (view == 'Box services') show('Box services');
   };
   const seg = u => u.fixed ? h('span', {class: 'dim'}, u.autostart ? 'On' : 'Off') :
     h('div', {class: 'seg'}, [[true, 'On'], [false, 'Off']].map(([v, t]) =>
@@ -67,66 +67,6 @@ views.Storage = async () => {
   return [h('h3', {}, 'Worktrees'), worktrees, h('h3', {}, 'Free up space'), storage];
 };
 
-views.Environment = async () => {
-  const root = h('div', {});
-  const envGb = b => (b / 2 ** 30).toFixed(1);
-  const size = b => b >= 2 ** 30 ? `${envGb(b)} GB` : `${Math.round(b / 2 ** 20)} MB`;
-  // A figure nobody reports says so: an empty bar would read as zero.
-  const meter = (label, part, text, title) => h('div', {class: 'meter', title},
-    h('span', {class: part > .85 ? 'full' : '', style: {width: Math.min(100, Math.round((part || 0) * 100)) + '%'}}),
-    h('em', {}, `${label} ${part == null ? 'not reported' : text}`));
-  const bytes = (label, used, max, title) => used != null && max ? meter(label, used / max, `${size(used)} of ${size(max)}`, title) : meter(label, null, '', title);
-  const use = x => h('div', {class: 'use'}, meter('CPU', x.cpu, `${Math.round(x.cpu * 100)} %`, 'Processor'),
-    bytes('RAM', x.mem, x.maxmem, 'Memory'), bytes('Disk', x.disk, x.maxdisk, 'Disk'));
-  const head = (state, name, sub, url) => h('div', {class: 'nh'}, dot(state), h('b', {}, url ? out(url, name, ' ↗') : name), h('small', {}, sub));
-  const out = (url, ...kids) => h('a', {href: url, target: '_blank', rel: 'noopener noreferrer'}, ...kids);
-  const chip = c => h('span', {class: 'chip', title: c.detail}, dot(c.state), c.name);
-  // Media, Apps and Smart home have their own colour; their containers get a box on the map, each one a link to its page.
-  const COLOURED = {Media: 'media', Apps: 'apps', 'Smart home': 'smarthome'};
-  function guest(g, links, pages) {
-    const linkOf = c => links.find(l => l.container == c.name);
-    // A compose container is named stack-service-number: the whole stack goes in the box of the one that has a page.
-    const stack = c => c.name.match(/^([^-]+)-.+-\d+$/)?.[1];
-    const stacked = c => stack(c) && g.containers.filter(x => stack(x) == stack(c)).map(x => linkOf(x)?.group).find(n => COLOURED[n]);
-    const groupOf = c => linkOf(c)?.group || stacked(c);
-    const linked = c => {
-      const l = linkOf(c);
-      return h('div', {class: 'ct'}, l ? out(l.url, dot(c.state), l.name, ' ↗') : chip(c));
-    };
-    const rest = g.containers.filter(c => !COLOURED[groupOf(c)]);
-    const boxes = Object.keys(COLOURED).map(name => {
-      const inside = g.containers.filter(c => groupOf(c) == name);
-      return inside.length ? h('div', {class: COLOURED[name] + ' groupbox'}, h('b', {}, name), h('div', {class: 'cts'}, inside.map(linked))) : null;
-    });
-    return h('div', {class: 'node guest'}, head(g.state, g.name, [`${g.type} ${g.id}`, g.ip].filter(Boolean).join(' · '), pages[g.name]),
-      g.state == 'ok' ? use(g) : null, rest.length ? h('div', {class: 'cts'}, rest.map(linked)) : null, boxes);
-  }
-  const groups = links => [...new Set(links.map(l => l.group))].map(name => h('section', {class: COLOURED[name] || ''},
-    h('h2', {class: 'sec'}, name),
-    h('div', {class: 'links'}, links.filter(l => l.group == name).map(l => out(l.url, h('b', {}, l.name, ' ↗'), h('small', {}, l.note))))));
-  const host = (n, links, pages) => h('div', {class: 'node host'}, head(n.state, n.name, n.ip, pages[n.name]), n.state == 'ok' ? use(n) : null,
-    n.pools.length ? h('div', {class: 'chips'}, n.pools.map(p => h('span', {class: 'chip'}, dot(p.state), `pool ${p.name} ${p.used}`))) : null,
-    n.guests.map(g => guest(g, links, pages)));
-  async function draw() {
-    const d = await api('env');
-    put(root, 
-      h('div', {class: 'card problems'}, d.problems.length ? d.problems.map(p => h('div', {class: 'bad'}, p)) : h('div', {class: 'ok'}, 'No problems found.')),
-      h('p', {class: 'dim'}, `Read at ${d.at}. Green: up. Red: problem. Grey: off on purpose.`),
-      groups(d.links),
-      !d.hosts.length && !d.devices.length ? h('p', {class: 'dim'}, `Nothing on the map yet: add nodes or devices to config.toml.`) :
-      h('div', {class: 'tree'}, h('div', {class: 'node net'}, 'Internet'), h('div', {class: 'node net'}, d.pages.network ? out(d.pages.network, `${d.lan} ↗`) : d.lan),
-        d.hosts.length ? h('div', {class: 'branch'}, d.hosts.map(n => host(n, d.links, d.pages))) : null,
-        d.devices.length ? [h('h3', {}, 'Devices'),
-          h('div', {class: 'branch small'}, d.devices.map(x => h('div', {class: 'node'}, head(x.state, x.name, x.ip, d.pages[x.name]), h('small', {}, x.note),
-            x.use ? use(x.use) : x.state == 'ok' ? h('small', {}, 'Usage not reported') : null)))] : null));
-  }
-  // Refreshes while the page is open, and stops when another page is shown.
-  const own = () => { if (view != 'Environment') return clearInterval(envTimer); draw().catch(() => {}) };
-  clearInterval(envTimer); envTimer = setInterval(own, 20000);
-  await draw();
-  return [root];
-};
-
 let machineTimer;
 views.Machines = async () => {
   const root = h('div', {class: 'machines'});
@@ -134,22 +74,25 @@ views.Machines = async () => {
   const bar = (label, pct, text) => h('div', {class: 'meter'}, h('span', {style: {width: Math.min(100, pct) + '%'}}), h('em', {}, `${label} ${text}`));
   const size = (label, x) => x && x.total ? bar(label, x.used / x.total * 100, `${gb(x.used)} of ${gb(x.total)} GB`) : null;
   const up = s => s >= 86400 ? `${Math.floor(s / 86400)} d` : s >= 3600 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 60)} min`;
+  let shells = new Set();
   const card = (m, actions) => h('section', {class: 'node'},
     h('div', {class: 'nh'}, dot(m.state), h('b', {}, m.name), h('small', {}, `${m.note} · ${m.ip}`)),
-    h('p', {class: 'dim'}, m.state == 'off' ? 'Off' : m.error || `Up ${up(m.uptime_s)}` + (m.temp ? `, CPU ${m.temp} °C` : '')),
+    h('p', {class: m.state == 'bad' ? 'bad' : 'dim'}, m.error || (m.state == 'off' ? 'Off' : m.port ? `Answers on port ${m.port}` : `Up ${up(m.uptime_s)}` + (m.temp ? `, CPU ${m.temp} °C` : ''))),
     m.hw?.length ? h('dl', {class: 'hw'}, m.hw.map(x => [h('dt', {}, x.label), h('dd', {}, x.value)])) : null,
     m.cpu_pct == null ? null : bar('CPU', m.cpu_pct, `${m.cpu_pct} %`), size('Memory', m.mem), m.mem_pct == null ? null : bar('Memory', m.mem_pct, `${m.mem_pct} %`),
     m.gpu ? [bar('GPU', m.gpu.pct, `${m.gpu.pct} %, ${m.gpu.temp} °C`), size('GPU memory', m.gpu)] : null,
     (m.disks || []).map(d => size(`Disk ${d.name}`, d)),
     m.models ? h('p', {}, m.models.length ? 'Models loaded: ' + m.models.join(', ') : 'No model loaded.') : null,
     m.top?.length ? h('details', {}, h('summary', {}, 'Largest processes'), m.top.map(p => h('div', {class: 'dim'}, `${p.name}: ${gb(p.mem)} GB`))) : null,
-    actions.length ? h('div', {class: 'ops'}, btn('Operations', () => operations(m.name, actions))) : null);
+    actions.length || shells.has(m.id) ? h('div', {class: 'ops'}, shells.has(m.id) ? btn('Shell', () => openShell(m.id)) : null,
+      actions.length ? btn('Operations', () => operations(m.name, actions)) : null) : null);
   // The menu closes on a pick, so the action's own popup is the only one open.
   const operations = (name, actions) => {
     const d = sheet(`${name} operations`, h('div', {class: 'keys opsmenu'}, actions.map(a => { const b = keyBtn(a); b.addEventListener('click', () => d.close()); return b })));
   };
   async function draw() {
-    const [d, cat] = await Promise.all([api('machines'), api('actions')]);
+    const [d, cat, ids] = await Promise.all([api('machines'), api('actions'), shellIds()]);
+    shells = ids;
     const open = new Set([...root.querySelectorAll('details[open]')].map(x => x.dataset.id));
     put(root, d.machines.map(m => {
       const c = card(m, cat.actions.filter(a => a.machine == m.id)), det = c.querySelector('details');
@@ -237,7 +180,7 @@ views['Scheduled jobs'] = async () => {
       const cmd = input(j, 'command', {placeholder: 'Command on one line'});
       const s = h('select', {}, h('option', {value: ''}, 'Choose a script, or type a command below'), d.scripts.map(x => h('option', {value: x.command}, x.name)));
       s.value = d.scripts.some(x => x.command == j.command) ? j.command : ''; s.onchange = () => { if (s.value) j.command = cmd.value = s.value };
-      return [kind, label('Script in ~/homelab', s), label('Command', cmd)];
+      return [kind, label(`Script in ~/${d.notes}`, s), label('Command', cmd)];
     };
 
     const whenStep = () => {
@@ -265,12 +208,12 @@ views['Scheduled jobs'] = async () => {
 
     const name = () => [label('Name', input(j, 'name', {maxLength: 80, placeholder: 'For example: Morning backup check'})),
       label('Output', select(j, 'output', [['log', 'Write it to a log file'], ['discard', 'Throw it away'], ['none', 'Leave it to cron (the command handles it)']], draw)),
-      ...(j.output == 'log' ? [label('Log file (empty: ~/homelab/<name>.log)', input(j, 'log', {placeholder: '~/homelab/my-job.log', spellcheck: false}))] : [])];
+      ...(j.output == 'log' ? [label(`Log file (empty: ~/${d.notes}/<name>.log)`, input(j, 'log', {placeholder: `~/${d.notes}/my-job.log`, spellcheck: false}))] : [])];
 
     const review = () => { const row = (t, v) => [h('dt', {}, t), h('dd', {}, v)];
       return [h('dl', {}, row('Name', j.name), row(j.kind == 'claude' ? `Claude, ${j.model}` : 'Runs', j.kind == 'claude' ? j.prompt : h('code', {}, j.command)),
         j.kind == 'claude' ? row('Folder', short(j.folder)) : [], row('When', preview.when), row('Next runs', preview.next.join(', ') || 'at the next start'),
-        row('Output', j.output == 'log' ? j.log || '~/homelab/<name>.log' : j.output == 'discard' ? 'thrown away' : 'left to cron'), j.enabled ? [] : row('State', 'paused'))]; };
+        row('Output', j.output == 'log' ? j.log || `~/${d.notes}/<name>.log` : j.output == 'discard' ? 'thrown away' : 'left to cron'), j.enabled ? [] : row('State', 'paused'))]; };
 
     // Each step says what is missing before it lets go.
     const missing = async () => {
@@ -809,7 +752,7 @@ views['MCP servers'] = async () => {
       try { await api('mcpserver/add', {name: name.value, url: url.value, key: key.value, header: header.value}) } catch (x) { return }
       d.close(); touched = dirty = false; say('Added. New Claude sessions see it.'); show('MCP servers');
     }}, a, b, c, e2, h('div', {class: 'btns'}, btn('Cancel', () => d.close()), h('button', {class: 'go'}, 'Add server'))));
-    name.focus();
+    fields(); name.focus();
   };
   const remove = m => btn('Remove', async () => {
     if (!confirm(`Remove ${m.name}? Claude loses its tools, and a saved key is forgotten.`)) return;
@@ -833,16 +776,27 @@ views['Lab machines'] = async () => {
     const [a, name] = input('Name', {placeholder: 'e.g. nas', maxLength: 40}, m && m.name);
     const [b, address] = input('Address', {placeholder: 'e.g. 192.0.2.30'}, m && m.address);
     // The NAS and the gateway are read over their own APIs, so they have no SSH user.
-    const [c, user] = m && !m.user ? [null, {value: ''}] : input('SSH user', {placeholder: 'e.g. admin', maxLength: 32}, m && m.user);
+    const [c, user] = m && !m.user && m.kind != 'device' ? [null, {value: ''}] : input('SSH user', {placeholder: 'e.g. admin', maxLength: 32}, m && m.user);
+    const [f, port] = input('Port it answers on', {type: 'number', min: 1, max: 65535, placeholder: 'e.g. 80'}, m && m.port || '');
+    const [g, upAt] = input('Should be up', {placeholder: 'empty, always, or hours such as 20-24', required: false}, m && m.up);
     const [e2, note] = m ? input('What it is', {maxLength: 80, required: false}, m.note) : [null, {value: ''}];
-    const kind = h('select', {}, h('option', {value: 'linux'}, 'Linux'), h('option', {value: 'windows'}, 'Windows'));
+    const kind = h('select', {}, h('option', {value: 'linux'}, 'Linux, over SSH'), h('option', {value: 'windows'}, 'Windows, over SSH'),
+      h('option', {value: 'device'}, 'Device: only whether it answers'));
     if (m) kind.value = m.kind;
+    // A device has a port and no user; the others are the other way round. The NAS and the gateway have neither.
+    const fields = () => {
+      const device = m?.builtin ? m.kind == 'device' : kind.value == 'device';
+      if (c) { c.hidden = device; user.required = !device }
+      f.hidden = !device; port.required = device;
+    };
+    kind.onchange = fields;
     const d = sheet(m ? 'Edit ' + m.name : 'Add a machine', h('form', {class: 'keyform', onsubmit: async e => {
       e.preventDefault();
-      const values = {name: name.value, address: address.value, user: user.value, kind: m && m.builtin ? '' : kind.value};
+      const values = {name: name.value, address: address.value, user: user.value, kind: m && m.builtin ? '' : kind.value,
+        port: Number(port.value) || 0, up: upAt.value};
       try { await api(m ? 'machine/edit' : 'machine/add', m ? {...values, machine: m.name, note: note.value} : values) } catch (x) { return }
-      d.close(); say(m ? 'Saved.' : 'Added. Give it the SSH key to see its status.'); again();
-    }}, a, b, c, e2, m && m.builtin ? null : h('label', {}, 'System', kind),
+      d.close(); say(m ? 'Saved.' : kind.value == 'device' ? 'Added.' : 'Added. Give it the SSH key to see its status.'); again();
+    }}, a, b, m && m.builtin ? null : h('label', {}, 'How it is read', kind), c, f, g, e2,
       h('div', {class: 'btns'}, btn('Cancel', () => d.close()), h('button', {class: 'go'}, m ? 'Save' : 'Add machine'))));
     name.focus();
   };

@@ -1,6 +1,8 @@
 """Run: python3 -m unittest -v  (uses a throwaway home folder)."""
 import base64
+import contextlib
 import http.client
+import io
 import json
 import sys
 import subprocess
@@ -13,14 +15,11 @@ import tempfile
 import threading
 import tomllib
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from unittest import mock
 
-tmp = tempfile.mkdtemp()
-os.environ["BACKROOM_HOME"] = tmp
-os.environ["BACKROOM_PORT"] = "18790"
-os.environ["BACKROOM_CRONTAB"] = f"{tmp}/spool/claude"
-os.mkdir(f"{tmp}/spool")
+from testlab import tmp
 
 # Actions run fake scripts only. Nothing here touches a real system.
 FAKE = f"{tmp}/fake"
@@ -60,87 +59,12 @@ with open(CATALOGUE, "w") as f:
             + action("power-thing", "power", [PY, f"{FAKE}/power.py"]))
 os.environ["BACKROOM_ACTIONS"] = CATALOGUE
 
-# A made-up home lab: only what the tests look at.
-CONFIG = f"{tmp}/fake/config.toml"
-with open(CONFIG, "w") as f:
-    f.write("""
-[server]
-names = ["box.home"]
-services = ["backroom", "cron", "ssh", "my-daemon"]
-public = "backroom.example.com"
-tunnel_ip = "10.0.0.9"
-[network]
-unifi_console = "Mine"
-tunnel_url = "https://ha.example.com/"
-gate_url = "https://backroom.example.com/"
-[home_assistant]
-url = "http://ha.test:8123"
-power = "sensor.power"
-cost = "sensor.cost"
-peak = "sensor.peak"
-[health]
-log = "homelab/health.log"
-[models]
-ssh = "me@desktop"
-[[nodes]]
-name = "pve"
-ip = "10.0.0.1"
-[[nodes]]
-name = "pve2"
-ip = "10.0.0.2"
-[[guests]]
-id = 101
-node = "pve"
-ip = "10.0.0.11"
-docker = true
-[[devices]]
-name = "Gateway"
-ip = "10.0.0.254"
-[[devices]]
-name = "NAS"
-ip = "10.0.0.20"
-hours = [20, 24]
-[[devices]]
-name = "Desktop"
-ip = "10.0.0.30"
-hours = "never"
-tile = true
-[[links]]
-group = "Apps"
-name = "Portal"
-url = "http://10.0.0.11:8000"
-[[links]]
-group = "Media"
-name = "Player"
-url = "http://10.0.0.11:8001"
-[[machines]]
-id = "pve"
-address = "10.0.0.1"
-ssh = "root@10.0.0.1"
-[[machines]]
-id = "desktop"
-address = "10.0.0.30"
-ssh = "me@desktop"
-os = "windows"
-[[machines]]
-id = "spare"
-address = "10.0.0.3"
-ssh = "root@10.0.0.3"
-[[machines]]
-id = "nas"
-address = "10.0.0.20"
-os = "nas"
-[[machines]]
-id = "gateway"
-address = "10.0.0.254"
-os = "unifi"
-""")
-os.environ["BACKROOM_CONFIG"] = CONFIG
 import backroom as b  # noqa: E402
 import actions as A  # noqa: E402
 import todo as T  # noqa: E402
 import projects as P  # noqa: E402
 import mcp as M  # noqa: E402
+import netmap  # noqa: E402
 
 SECRET = "s3cret-value-123456"
 APP = os.path.dirname(os.path.abspath(b.__file__))
@@ -183,6 +107,22 @@ class Backroom(unittest.TestCase):
     def ask(self, path, body=None, **kw):
         status, text, _ = self.call(path, body, cookie=self.cookie, **kw)
         return status, text
+
+    def test_alerts_come_in_by_token_from_the_home_network_only(self):
+        def post(body, token=None, host="localhost:18790"):
+            auth = {"Authorization": f"Bearer {token or b.alerts.token()}"}
+            return self.call("/api/alerts", body, extra=auth, header="", host=host)[0]
+
+        alert = {"source": "kuma", "title": "web is down", "state": "firing"}
+        self.assertEqual(post(alert), 200)
+        self.assertEqual(post(alert, token="wrong"), 403)
+        self.assertEqual(post(alert, host=b.PUBLIC), 421)
+        self.assertEqual(post({"source": "map"}), 400)
+        self.assertEqual(os.stat(f"{tmp}/.config/backroom/ops.db").st_mode & 0o777, 0o600)
+        status, text = self.ask("/api/alerts")
+        self.assertEqual((status, json.loads(text)["open"][0]["title"]), (200, "web is down"))
+        row = json.loads(text)["open"][0]["id"]
+        self.assertEqual(self.ask("/api/alerts/snooze", {"id": row, "days": 1})[0], 200)
 
     def test_mcp_servers_are_added_through_claude_and_the_key_stays_out_of_errors(self):
         cli = os.path.join(b.HOME, ".local/bin/claude")
@@ -469,30 +409,159 @@ class Backroom(unittest.TestCase):
             f.write("more\n")
         self.assertNotEqual(json.loads(self.ask("/api/state")[1])["data"], before)
 
+    def test_shells_for_guests_and_containers_and_the_service_list(self):
+        import environment as env
+        snap = {"hosts": [{"ip": "10.0.0.1", "guests": [
+            {"id": 101, "type": "LXC", "ip": "10.0.0.2", "containers": [{"name": "web"}]},
+            {"id": 100, "type": "VM", "ip": "10.0.0.3", "containers": []}]}]}
+        self.assertEqual(env.shell("guest:101", snap, []), ["root@10.0.0.1", "pct enter 101"])
+        self.assertIn("pct exec 101 -- docker exec -it web sh -c", env.shell("ct:101/web", snap, [])[1])
+        self.assertIsNone(env.shell("ct:101/web; reboot", snap, []))   # only what the lab reports
+        self.assertIsNone(env.shell("guest:100", snap, []))
+        self.assertEqual(env.shell("guest:100", snap, [{"target": "me@10.0.0.3"}]), ["me@10.0.0.3"])
+        found = env.units("U|ssh.service loaded active running SSH server\n"
+                          "U|systemd-journald.service loaded active running Journal\n"
+                          "U|x.service loaded failed failed Broken thing\n")
+        self.assertEqual([(u["name"], u["state"]) for u in found], [("x", "bad"), ("ssh", "ok")])
+        failed = "U|watchdog-mux.service loaded failed failed Proxmox VE watchdog multiplexer\n"
+        quiet = env.units(failed, "node3")   # known and harmless there, so not a problem
+        self.assertEqual([u["state"] for u in quiet], ["ok"])
+        self.assertIn("expected", quiet[0]["detail"])
+        self.assertEqual([u["state"] for u in env.units(failed, "pve")], ["bad"])   # elsewhere it still counts
+
     def test_environment_flags_what_is_wrong(self):
         import environment as env
+        status = [{"type": "node", "name": "pve", "ip": "10.0.0.1"}, {"type": "node", "name": "pve-b", "ip": "10.0.0.2"}]
+        resources = [{"type": "node", "node": "pve", "status": "online", "maxcpu": 8},
+                     {"type": "node", "node": "pve-b", "status": "offline"},
+                     {"type": "lxc", "node": "pve", "vmid": 101, "name": "docker", "status": "running", "maxcpu": 4}]
 
-        def run(node, command, script=""):
+        def run(ip, command, script=""):
             if command.startswith("pvesh"):
-                return json.dumps([{"type": "node", "node": "pve", "status": "online"},
-                                   {"type": "lxc", "node": "pve", "vmid": 101, "name": "docker", "status": "running"}])
-            if command.startswith("zpool"):
-                return "rpool\tDEGRADED\t12%\n" if node == "pve" else ""
-            if node == "pve2":
-                raise OSError("no route")
-            return "/good|running|always|healthy\n/moved|exited|no|\n/dead|exited|unless-stopped|\n"
+                return json.dumps(status) + "\n" + json.dumps(resources)
+            if "zpool" in command:
+                return "rpool\tDEGRADED\t12%\n"
+            return ("I|10.0.0.11\nC|/good|running|always|healthy|web|nginx|80 443 \n"
+                    "C|/moved|exited|no||||\nC|/dead|exited|unless-stopped||||\n")
 
         d = env.collect(run=run, probe=lambda ip, port: False, hour=12)
-        states = {c["name"]: c["state"] for c in d["hosts"][0]["guests"][0]["containers"]}
-        self.assertEqual(states, {"good": "ok", "moved": "off", "dead": "bad"})
+        guest = d["hosts"][0]["guests"][0]
+        self.assertEqual((guest["ip"], {c["name"]: c["state"] for c in guest["containers"]}),
+                         ("10.0.0.11", {"good": "ok", "moved": "off", "dead": "bad"}))
+        self.assertEqual([c["ports"] for c in guest["containers"] if c["name"] == "good"], [[80, 443]])
         text = " / ".join(d["problems"])
-        for expected in ("DEGRADED", "container dead", "pve2 is not online", "Gateway"):
+        for expected in ("DEGRADED", "container dead", "pve-b is not online", "gateway"):
             self.assertIn(expected, text)
         self.assertNotIn("moved", text)
-        self.assertNotIn("NAS (", text)       # off at noon is normal
+        self.assertNotIn("NAS", text)       # off at noon is normal
         self.assertNotIn("Desktop", text)
-        self.assertEqual({x["group"] for x in d["links"]}, {"Media", "Apps"})
+        self.assertEqual({x["name"]: x["group"] for x in d["services"]}, {"Portal": "Apps", "Player": "Media"})
         self.assertEqual(self.call("/api/env")[0], 401)
+
+    def test_hours_are_always_never_or_a_span(self):
+        import environment as env
+        self.assertEqual(env.hours("20-24"), env.hours([20, 24]))
+        self.assertEqual([env.expected(env.hours("20-24"), h) for h in (12, 21)], [False, True])
+        self.assertEqual([env.expected(env.hours(v), 12) for v in ("always", "never")], [True, False])
+        self.assertRaises(SystemExit, env.hours, "evenings")
+
+    def test_what_is_not_configured_is_not_asked(self):
+        import checks, discovery, environment as env
+        never = mock.Mock(side_effect=AssertionError("asked"))
+        with mock.patch.object(env, "SEEDS", {}), mock.patch.object(env, "CLOSED", {"far": "10.0.0.7"}):
+            d = env.collect(run=never, probe=lambda ip, port: True, hour=12)
+        self.assertEqual([(x["name"], x["asked"]) for x in d["hosts"]], [("far", False)])
+        self.assertFalse(discovery.ON)   # looking for new devices touches the whole network: only when asked for
+        with mock.patch.object(discovery, "read", never), mock.patch.object(discovery, "look", never):
+            b.gather_new({}, set())
+        with mock.patch.object(checks, "NODES", {}):
+            self.assertRaises(OSError, checks.containers)
+
+    def test_containers_are_checked_in_every_guest_that_has_docker(self):
+        import checks
+        out = "101|web|Up 2 days (healthy)\n101|db|Up 2 days (unhealthy)\n105|job|Restarting (1) 2 seconds ago\n"
+        with mock.patch.object(checks, "NODES", {"pve": "10.0.0.1"}), mock.patch.object(checks, "ssh", return_value=out), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            checks.containers()
+        self.assertEqual(said.getvalue().splitlines(), [
+            "== LXC 101 on pve", "PROBLEM db: Up 2 days (unhealthy)", "web: Up 2 days (healthy)",
+            "== LXC 105 on pve", "PROBLEM job: Restarting (1) 2 seconds ago"])
+
+    def test_a_service_takes_the_state_of_what_it_runs_in(self):
+        import services
+        hosts = [{"name": "pve", "state": "ok", "guests": [{"name": "docker", "id": 101, "state": "ok", "containers": [
+            {"name": "pi-hole", "state": "off"}]}, {"name": "box2", "id": 103, "state": "ok", "containers": [
+                {"name": "pi-hole", "state": "ok"}]}]}]
+        card = lambda name, runs_in: {"id": name, "name": name, "url": "http://x.home", "group": "g", "note": "", "runs_in": runs_in}
+        got = {x["id"]: (x["state"], x["cause"]) for x in services.with_state(
+            [card("a", "docker/pi-hole"), card("b", "pi-hole"), card("c", "nas"), card("d", ""), card("e", "box2")],
+            hosts, [{"id": "nas", "name": "NAS", "state": "off"}], {"e": False})}
+        self.assertEqual(got, {"a": ("off", "docker/pi-hole"), "b": ("ok", ""), "c": ("off", "nas"), "d": ("", ""),
+                               "e": ("bad", "")})
+        self.assertIsNone(services.at_home("https://www.example.com/app"))
+        self.assertEqual(services.at_home("https://photos.home"), ("photos.home", 443))
+        self.assertEqual(services.at_home("http://10.0.0.11"), ("10.0.0.11", 80))
+        self.assertIsNone(services.at_home("http://192.0.2.1.example.com"))
+
+    def test_services_can_be_added_changed_removed_and_put_back(self):
+        import services
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"BACKROOM_HOME": home}):
+            values = {"name": "Grafana", "url": "http://box2.lan:3000", "group": "Apps", "note": "", "runs_in": ""}
+            for bad in ({"url": "javascript:alert(1)"}, {"url": "http://a:b@x.home"}, {"name": "portal"}, {"group": ""}):
+                self.assertRaises(A.Refused, services.add, **{**values, **bad})
+            services.add(**values)
+            services.edit("Grafana", note="graphs")
+            services.edit("Portal", note="films")
+            services.remove("Player")
+            listed = {s["name"]: s for s in services.every()}
+            self.assertEqual((listed["Grafana"]["note"], listed["Portal"]["note"], "Player" in listed), ("graphs", "films", False))
+            services.restore("Player")
+            services.remove("Grafana")
+            services.edit("Portal", note="")
+            self.assertEqual(services.saved(), [])    # nothing differs from what is built in
+
+    @unittest.skipUnless(shutil.which("node"), "node checks the scripts")
+    def test_the_page_scripts_share_one_scope_without_clashes(self):
+        import re
+        with open(os.path.join(APP, "web/app.html")) as f:
+            names = re.findall(r'src="/static/([\w.]+)"', f.read())
+        text = "".join(open(os.path.join(APP, "web", n)).read() for n in names)
+        r = subprocess.run(["node", "--check", "-"], input=text, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[:600])
+
+    def test_the_lab_is_exported_with_what_each_thing_is_part_of(self):
+        import lab_assets
+        lab = {"hosts": [{"name": "pve", "state": "ok", "ip": "10.0.0.1", "guests": [{"id": 101, "name": "docker", "state": "ok",
+               "ip": "10.0.0.2", "containers": [{"name": "web", "stack": "s", "state": "bad"},
+                                                 {"name": "solo", "stack": "", "state": "off"}]}]}],
+               "devices": [{"id": "nas", "name": "NAS", "state": "off", "ip": "10.0.0.3"}]}
+        got = {r["asset_id"]: (r["status"], r["part_of"]) for r in lab_assets.rows(lab)}
+        self.assertEqual(got, {"host:pve": ("running", ""), "guest:101": ("running", "host:pve"),
+                               "stack:101/s": ("problem", "guest:101"), "container:101/web": ("problem", "stack:101/s"),
+                               "container:101/solo": ("off", "guest:101"), "device:nas": ("off", "")})
+
+    def test_machine_shells_go_only_to_listed_ssh_machines(self):
+        import machines
+        names = [m["id"] for m in machines.shells()]
+        self.assertIn("pve", names)
+        self.assertNotIn("Gateway", names)   # a device
+        self.assertNotIn("nas", names)
+        self.assertEqual(b.shell_target(""), "")
+        self.assertEqual(b.shell_target("desktop"), "me@desktop")
+        self.assertRaises(A.Refused, b.shell_target, "nas")
+        self.assertRaises(A.Refused, b.shell_target, "-oProxyCommand=x")
+        self.assertNotEqual(b.term.session("root@10.0.0.1"), b.term.LOCAL)
+        for path in ("/api/term/machines", "/api/term/screen"):
+            status = self.ask(path, host="backroom.example.com", extra={"Cf-Access-Jwt-Assertion": "x"},
+                              **({"body": {"machine": "pve"}} if path.endswith("screen") else {}))[0]
+            self.assertIn(status, (403, 421), path)
+
+    def test_stopped_container_shows_its_state_not_its_last_health(self):
+        import environment as env
+        # Docker keeps the last health result after a container stops.
+        rows = env.containers("C|/old|exited|unless-stopped|unhealthy|||\nC|/up|running|always|unhealthy|||\n")
+        detail = {c["name"]: c["detail"] for c in rows}
+        self.assertEqual(detail, {"old": "exited", "up": "unhealthy"})
 
     def test_model_effort_and_context_report(self):
         args = b.chat.options("default", "opus", "high")
@@ -588,10 +657,10 @@ class Backroom(unittest.TestCase):
         self.assertNotIn(SECRET, self.ask("/api/keys")[1])
         with open(f"{tmp}/x.log", "w"):
             pass
-        os.makedirs(f"{tmp}/homelab", exist_ok=True)
-        with open(f"{tmp}/homelab/a.log", "w") as f:
+        os.makedirs(f"{tmp}/lab", exist_ok=True)
+        with open(f"{tmp}/lab/a.log", "w") as f:
             f.write(f"got {SECRET} and password=hunter2hunter2\n")
-        out = self.ask("/api/log?source=homelab/a.log")[1]
+        out = self.ask("/api/log?source=lab/a.log")[1]
         self.assertNotIn(SECRET, out)
         self.assertNotIn("hunter2", out)
         self.assertEqual(self.ask("/api/keys/delete", {"name": ".t_key"})[0], 200)
@@ -687,12 +756,12 @@ class Backroom(unittest.TestCase):
         server.close()
 
     def test_clean_log(self):
-        os.makedirs(f"{tmp}/homelab", exist_ok=True)
-        with open(f"{tmp}/homelab/a.log", "w") as f:
+        os.makedirs(f"{tmp}/lab", exist_ok=True)
+        with open(f"{tmp}/lab/a.log", "w") as f:
             f.write("line\n")
-        self.assertEqual(self.ask("/api/log/clean", {"source": "homelab/a.log"})[0], 200)
-        self.assertEqual(os.path.getsize(f"{tmp}/homelab/a.log"), 0)
-        self.assertTrue([n for n in os.listdir(b.TRASH) if n.endswith("homelab__a.log")])
+        self.assertEqual(self.ask("/api/log/clean", {"source": "lab/a.log"})[0], 200)
+        self.assertEqual(os.path.getsize(f"{tmp}/lab/a.log"), 0)
+        self.assertTrue([n for n in os.listdir(b.TRASH) if n.endswith("lab__a.log")])
         for no in ("unit:cron", "backroom-audit", "../x"):
             self.assertEqual(self.ask("/api/log/clean", {"source": no})[0], 400)
 
@@ -855,7 +924,7 @@ class Backroom(unittest.TestCase):
         self.assertIn("ok", A.load(path))
 
     def test_today_lists_real_problems_and_snooze_hides_one(self):
-        home = os.path.join(tmp, "homelab")
+        home = os.path.join(tmp, "lab")
         os.makedirs(home, exist_ok=True)
         now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         with open(f"{home}/health.log", "w") as f:
@@ -1192,6 +1261,29 @@ class Todo(unittest.TestCase):
             with self.assertRaises(A.Refused):
                 T.add(*bad)
 
+    def test_popup_fields_reach_the_instruction_and_the_chat(self):
+        item = T.add("Fix it", "one\ntwo", "fix", priority="high", area="NAS", machine="box2",
+                     done_when="it plays", how="plan", model="haiku")
+        sent = {}
+        T.run(item["id"], lambda text, **o: sent.update(o, text=text) or {"id": "s"})
+        for part in ("one\ntwo", "Priority: high", "Area: NAS", "Machine: box2", "Done when: it plays"):
+            self.assertIn(part, sent["text"])
+        self.assertEqual((sent["mode"], sent["model"]), ("plan", "haiku"))
+        self.assertEqual(T.plan(item["id"])["unasked"], [])
+        for bad in ({"how": "anything"}, {"model": "gpt"}, {"priority": "urgent"}, {"area": "moon"}):
+            with self.assertRaises(A.Refused):
+                T.add("x", **bad)
+
+    def test_running_item_is_marked_and_cannot_be_run_twice(self):
+        item = T.add("Long one")
+        T.run(item["id"], lambda text, **o: {"id": "busy-sid"})
+        self.assertFalse(T.page()["items"][0]["running"])
+        with unittest.mock.patch.object(T.chat, "busy", lambda sid: sid == "busy-sid"):
+            self.assertTrue(T.page()["items"][0]["running"])
+            with self.assertRaises(A.Refused):
+                T.run(item["id"], lambda text, **o: {"id": "other"})
+        self.assertNotIn("running", T.load()["items"][0])
+
     def test_review_adds_once_and_closes_only_its_own(self):
         mine = T.add("Mine")
         theirs = T.add("From review", source="review")
@@ -1275,6 +1367,18 @@ class Projects(unittest.TestCase):
         self.assertEqual(p["has"], {"plan": True, "decisions": False, "map": False})
         self.assertTrue(p["local"][0]["linked"])
         self.assertFalse(P.get("lone")["on_github"])
+
+    def test_owner_visibility_and_hiding(self):
+        repo = dict(self.REPO, visibility="PUBLIC", createdAt="2026-01-02T03:04:05Z")
+        P.sync(repos=lambda: [repo], folders=lambda: [], docs=lambda full: ([], {}))
+        p = P.get("demo")
+        self.assertEqual((p["owner"], p["visibility"]), (repo["nameWithOwner"].split("/")[0], "PUBLIC"))
+        self.assertEqual(p["created"], 1767323045)
+        P.set_hidden("demo", True)
+        P.sync(repos=lambda: [repo], folders=lambda: [], docs=self.fail)
+        self.assertTrue(P.get("demo")["hidden"])
+        P.set_hidden("demo", False)
+        self.assertFalse(P.get("demo").get("hidden"))
 
     def test_reports_and_edits_survive_a_sync(self):
         P.report("Demo", "blocked", "stuck", who="t")
@@ -1433,6 +1537,124 @@ esac
         self.assertEqual(b.github.status()["user"], "me")
         b.github.logout()
         self.assertEqual(b.github.status()["user"], "")
+
+class NetworkMap(unittest.TestCase):
+    DEVICES = [{"type": "ugw", "name": "Router", "mac": "aa:00:00:00:00:01", "ip": "203.0.113.9", "state": 1},
+               {"type": "uap", "name": "Office AP", "mac": "aa:00:00:00:00:02", "ip": "192.168.1.20", "state": 1,
+                "last_uplink": {"uplink_mac": "aa:00:00:00:00:03", "uplink_device_name": "Plain switch"}}]
+    CLIENTS = [{"mac": "bb:00:00:00:00:01", "name": "Laptop", "ip": "192.168.1.50", "is_wired": False,
+                "ap_mac": "aa:00:00:00:00:02"}]
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, {"BACKROOM_HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.read = lambda home: (self.DEVICES, self.CLIENTS)
+
+    ENV = {"hosts": [{"name": "pve", "ip": "192.168.1.5", "state": "ok", "guests": [
+        {"id": 101, "name": "docker", "type": "LXC", "ip": "192.168.1.6", "state": "ok",
+         "containers": [{"name": "web", "state": "bad", "detail": "exited"}]}]}],
+        "devices": [{"id": "nas", "name": "NAS", "ip": "192.168.1.130", "state": "off"},
+                    {"id": "docker", "name": "docker again", "ip": "192.168.1.6", "state": "ok"}]}
+    NOTHING = {"hosts": [], "devices": []}
+
+    def named(self):
+        return {n["name"]: n for n in netmap.load()["nodes"]}
+
+    def refs(self):
+        return {i["name"]: i["ref"] for i in netmap.catalog(netmap.load(), self.NOTHING)}
+
+    def test_a_management_page_is_a_web_address_or_nothing(self):
+        nid = netmap.save({"name": "Switch", "type": "switch", "web": "http://192.168.1.10"})
+        self.assertEqual(netmap.load()["nodes"][0]["web"], "http://192.168.1.10")
+        for wrong in ("javascript:alert(1)", "192.168.1.10", "http://a b"):
+            self.assertRaises(netmap.actions.Refused, netmap.save, {"id": nid, "name": "Switch", "web": wrong})
+
+    def test_import_fills_the_list_and_leaves_the_map_alone(self):
+        self.assertEqual(netmap.bring_in("", True, self.read), 4)
+        self.assertEqual(netmap.load()["nodes"], [])
+        self.assertEqual(sorted(self.refs()), ["Laptop", "Office AP", "Plain switch", "Router"])
+        netmap.forget_entry(self.refs()["Laptop"])
+        self.assertEqual(netmap.bring_in("", True, self.read), 0)   # taken off the list stays off
+        self.assertNotIn("Laptop", self.refs())
+
+    def test_import_without_end_devices(self):
+        self.assertEqual(netmap.bring_in("", False, self.read), 3)
+        self.assertNotIn("Laptop", self.refs())
+
+    def test_import_says_where_unifi_cannot_be_trusted(self):
+        rows = {r["name"]: r for r in netmap.found(self.DEVICES + [{"type": "uap", "name": "Lost AP", "mac": "m9"}], [
+            {"mac": f"c{i}", "name": f"c{i}", "is_wired": True, "sw_mac": "aa:00:00:00:00:01", "sw_port": 1} for i in (1, 2)])}
+        self.assertEqual((rows["Lost AP"]["up_mac"], rows["Lost AP"]["doubt"]),
+                         ("", "UniFi does not say what it is connected to."))
+        self.assertIn("does not manage it", rows["Plain switch"]["doubt"])
+        self.assertIn("behind Plain switch", rows["Office AP"]["doubt"])
+        self.assertIn("2 things share one port of Router", rows["c1"]["doubt"])
+
+    def test_placing_follows_unifi_unless_you_pick(self):
+        netmap.bring_in("", True, self.read)
+        refs = self.refs()
+        self.assertEqual(netmap.place([refs["Router"], refs["Plain switch"], refs["Office AP"]], "", self.NOTHING), 3)
+        n = self.named()
+        self.assertEqual(n["Office AP"]["parent"], n["Plain switch"]["id"])
+        netmap.place([refs["Laptop"]], n["Router"]["id"], self.NOTHING)
+        self.assertEqual(self.named()["Laptop"]["parent"], n["Router"]["id"])
+        netmap.save({**n["Office AP"], "parent": n["Router"]["id"]})
+        netmap.bring_in("", True, self.read)   # a later import does not rewire what you drew
+        self.assertEqual(self.named()["Office AP"]["parent"], n["Router"]["id"])
+
+    def test_a_container_brings_what_it_runs_in(self):
+        items = {i["ref"]: i for i in netmap.catalog(netmap.load(), self.ENV)}
+        self.assertEqual(sorted(items), ["ct:101/web", "device:nas", "guest:101", "host:pve"])
+        self.assertEqual(netmap.place(["ct:101/web", "device:nas"], "", self.ENV), 4)
+        n = self.named()
+        self.assertEqual((n["web"]["parent"], n["docker"]["parent"]), (n["docker"]["id"], n["pve"]["id"]))
+        rows, _ = netmap.states(list(n.values()), [], None, probe=lambda a: False,
+                                items=netmap.catalog(netmap.load(), self.ENV))
+        self.assertEqual({r["name"]: r["state"] for r in rows},
+                         {"pve": "ok", "docker": "ok", "web": "bad", "NAS": "off"})
+        self.assertEqual(netmap.place(["ct:101/web"], "", self.ENV), 0)
+
+    def test_your_own_entry_stays_when_taken_off_the_map(self):
+        ref = netmap.save_entry({"name": "Desk switch", "type": "switch"})
+        netmap.place([ref], "", self.NOTHING)
+        netmap.remove(self.named()["Desk switch"]["id"])
+        self.assertEqual(self.refs(), {"Desk switch": ref})
+        drawn = netmap.save({"name": "Printer", "type": "printer"})
+        netmap.remove(drawn)
+        self.assertIn("Printer", self.refs())
+
+    def test_save_refuses_a_loop_and_bad_fields(self):
+        top = netmap.save({"name": "Gateway", "type": "gateway"})
+        under = netmap.save({"name": "Switch", "type": "switch", "parent": top})
+        for bad in ({"id": top, "name": "Gateway", "parent": under}, {"name": ""}, {"name": "x", "address": "-oProxy"},
+                    {"name": "x", "mac": "nonsense"}, {"name": "x", "parent": "gone"}):
+            with self.assertRaises(b.actions.Refused):
+                netmap.save(bad)
+
+    def test_a_dropped_unifi_read_keeps_the_last_answer(self):
+        def down(home):
+            raise OSError("timed out")
+        netmap._seen.update(at=0.0, value=None, good=0.0)
+        self.assertEqual(netmap.online("x", lambda home: ([{"mac": "m1", "state": 1}], [])), {"m1"})
+        netmap._seen["at"] = 0.0
+        self.assertEqual(netmap.online("x", down), {"m1"})
+        netmap._seen.update(at=0.0, good=0.0)   # too old to stand in
+        self.assertIsNone(netmap.online("x", down))
+
+    def test_states_and_watched_problems(self):
+        def node(name, address="", mac="", watch=False, kind="device"):
+            return {"id": name, "name": name, "type": kind, "parent": "", "link": "wired", "address": address,
+                    "mac": mac, "watch": watch}
+        nodes = [node("machine", "10.0.0.1"), node("seen", mac="m1"), node("gone", mac="m2", watch=True),
+                 node("answers", "10.0.0.2"), node("switch", kind="switch")]
+        rows, problems = netmap.states(nodes, [{"id": "pve", "ip": "10.0.0.1", "state": "ok"}], {"m1"},
+                                       probe=lambda address: address == "10.0.0.2")
+        self.assertEqual([r["state"] for r in rows], ["ok", "ok", "bad", "ok", ""])
+        self.assertEqual((rows[0]["machine"], len(problems)), ("pve", 1))
+
 
 class DroppedConnection(unittest.TestCase):
     def test_reply_to_a_browser_that_left_is_dropped_quietly(self):

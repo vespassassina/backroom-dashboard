@@ -31,7 +31,7 @@ ABOUT = ("You are the chat panel inside Backroom, a web page on this box. The ba
          "preamble or recap, and give more detail when asked.")
 
 
-def backroom_tools(mode, sid=None, child=False):
+def backroom_tools(mode, sid=None, child=False, careful=False):
     """Arguments that hand the run Backroom's own actions, read-only in plan mode."""
     import tools   # here: tools imports backroom, which imports this file
     readonly = mode == "plan"
@@ -39,19 +39,27 @@ def backroom_tools(mode, sid=None, child=False):
               "args": [os.path.join(APP, "tools.py")] + (["--readonly"] if readonly else [])
               + (["--session", sid, "--mode", mode] if sid else []) + (["--child"] if child else [])}
     return ["--mcp-config", json.dumps({"mcpServers": {"backroom": server}}),
-            "--allowedTools", ",".join(f"mcp__backroom__{n}" for n in tools.names(readonly, child)
+            "--allowedTools", ",".join(f"mcp__backroom__{n}" for n in tools.names(readonly or careful, child)
                                     if n not in tools.ASK_FIRST)] + (
             ["--permission-prompt-tool", "mcp__backroom__approve"] if sid else [])
 
 
-def options(mode, model, effort, sid=None, child=False):
+# A chat that reads logs (explain an alert) may look, and asks on the page for anything else. settings.json allows
+# shell and edits outright: an "ask" rule wins over that, and only the shell is offered.
+CAREFUL = ["--strict-mcp-config", "--tools", "Bash", "--settings", json.dumps({"permissions": {"ask": ["Bash"]}})]
+
+
+def options(mode, model, effort, sid=None, child=False, careful=False):
     """The command line a chat run and its context report share."""
     if mode not in MODES or model not in MODELS or effort not in EFFORTS:
         raise ValueError("bad mode, model or effort")
-    args = ["-p", "--output-format", "json"] + backroom_tools(mode, sid, child)
+    if careful:   # never acceptEdits, not even from the settings' default
+        mode = "plan" if mode == "plan" else "default"
+    args = ["-p", "--output-format", "json"] + backroom_tools(mode, sid, child or careful, careful)
+    args += CAREFUL if careful else []
     args += ["--model", model] if model else []
     args += ["--effort", effort] if effort else []
-    return args + (["--permission-mode", mode] if mode != "default" else [])
+    return args + (["--permission-mode", mode] if careful or mode != "default" else [])
 
 
 def parse_context(text):
@@ -153,7 +161,7 @@ def denials(out):
 
 
 def send(home, binary, text, sid=None, mode="default", looking="", model="", effort="",
-         new_id=None, child=False, folder=None):
+         new_id=None, child=False, folder=None, careful=False):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("bad message")
     options(mode, model, effort)   # reject bad values before anything else
@@ -168,7 +176,7 @@ def send(home, binary, text, sid=None, mode="default", looking="", model="", eff
     else:
         sid = check_id(new_id) if new_id else str(uuid.uuid4())
         args += ["--session-id", sid]
-    args = [binary] + options(mode, model, effort, sid, child) + args
+    args = [binary] + options(mode, model, effort, sid, child, careful) + args
     with lock:
         if busy(sid):
             raise ValueError("still answering")

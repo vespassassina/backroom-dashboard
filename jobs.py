@@ -3,11 +3,12 @@
 A name is a "# name: ..." line above the job; a paused job is its own line behind "#off ".
 """
 import shutil
-import config
 import datetime
 import os
 import re
 import shlex
+
+import config
 
 NICK = {"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0",
         "@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"}
@@ -186,7 +187,7 @@ def compose(job, home):
     output = job.get("output")
     if output == "log":
         log = str(job.get("log") or "") or os.path.join(
-            home, "homelab", (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "job") + ".log")
+            home, config.notes(), (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "job") + ".log")
         if not re.fullmatch(r"[\w./~-]+", log) or ".." in log or not log.startswith((home + "/", "~/")):
             raise ValueError("The log must be a file under your home.")
         command += f" >> {log} 2>&1"

@@ -2,13 +2,13 @@
 
 // The menu. Each group opens its first page; the rest of its pages are tabs at the top of the page.
 const GROUPS = [
-  {name: 'Today', icon: 'today', pages: ['Today', 'To do']},
+  {name: 'Today', icon: 'today', pages: ['Today', 'To do', 'Recent']},
   {name: 'Projects', icon: 'folder', pages: ['Projects']},
-  {name: 'Lab', icon: 'lab', pages: ['Environment', 'Machines', 'Services', 'Storage', 'Actions', 'Terminal']},
-  {name: 'Assistant', icon: 'assist', pages: ['Note to Claude', 'Scheduled jobs']},
-  {name: 'Settings', icon: 'settings', pages: ['System', 'Lab machines', 'GitHub', 'Keys', 'Messaging', 'MCP servers', 'Permissions', 'Files', 'Appearance', 'Account']},
+  {name: 'Lab', icon: 'lab', pages: ['Environment', 'Services', 'Machines', 'Network', 'Storage', 'Actions', 'Terminal']},
+  {name: 'Assistant', icon: 'assist', pages: ['Note to Claude', 'Scheduled jobs', 'MCP servers', 'Permissions']},
+  {name: 'Settings', icon: 'settings', pages: ['System', 'Box services', 'Lab machines', 'GitHub', 'Keys', 'Messaging', 'Files', 'Appearance', 'Account']},
   // What has happened: logs, what was done, past chats and job runs.
-  {name: 'Activity', icon: 'history', pages: ['Recent actions', 'Runs', 'History', 'Logs']},
+  {name: 'Activity', icon: 'history', pages: ['Alerts', 'Timeline', 'Recent actions', 'Runs', 'History', 'Logs']},
 ];
 const PAGES = GROUPS.flatMap(g => g.pages);
 

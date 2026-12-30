@@ -29,10 +29,21 @@ def how_to_read(m):
 
 
 # Machines only, not containers (those are on the Lab map).
-# id, name shown, what it is, address, how to read it: (ssh target, command prefix), ("windows", target),
-# "nas" or "unifi"
+# id, name shown, what it is, address, how to read it: (ssh target, command prefix), ("windows", target), "nas", "unifi",
+# or a port number: a device that only shows whether it answers there.
 MACHINES = [(m["id"], m.get("name", m["id"]), m.get("note", ""), m["address"], how_to_read(m))
             for m in config.rows("machines")]
+# [[devices]] only show whether they answer. One at the address of a machine above adds its hours and tile to that one.
+DEVICES = [d for d in config.rows("devices") if d["ip"] not in {m[3] for m in MACHINES}]
+MACHINES += [(d.get("id", d["name"]), d["name"], d.get("note", ""), d["ip"], int(d.get("port", 80))) for d in DEVICES]
+_at = {d["ip"]: d for d in config.rows("devices")}
+# When it should answer (see environment.expected). A device always, unless its settings say otherwise.
+UP = {**{m["id"]: environment.hours(m.get("hours", _at.get(m["address"], {"hours": "never"}).get("hours", "always")))
+         for m in config.rows("machines")},
+      **{d.get("id", d["name"]): environment.hours(d.get("hours", "always")) for d in DEVICES}}
+# Also a tile on the home page.
+TILES = {m["id"] for m in config.rows("machines") if m.get("tile") or _at.get(m["address"], {}).get("tile")} | \
+    {d.get("id", d["name"]) for d in DEVICES if d.get("tile")}
 # Process names only, never command lines: those can hold secrets.
 LINUX = """
 echo "uptime $(cut -d. -f1 /proc/uptime)"
@@ -211,6 +222,8 @@ def read_api(out, kind, probe):
 def read(machine, run=ssh, probe=environment.reachable):
     mid, name, note, ip, how = machine
     out = {"id": mid, "name": name, "note": note, "ip": ip, "state": "ok"}
+    if isinstance(how, int):
+        return {**out, "port": how, "state": "ok" if probe(ip, how) else "off"}
     if how in APIS:
         return read_api(out, how, probe)
     if not probe(ip, 22):
@@ -242,13 +255,17 @@ def added():
 
 def builtin(mid, name, note, ip, how):
     """A built-in machine before any change made in Settings."""
-    if how in APIS:
-        user, kind = "", how
-    else:
-        kind = "windows" if how[0] == "windows" else "linux"
-        ssh_target = how[1] if kind == "windows" else how[0]
-        user = ssh_target.split("@")[0] if "@" in ssh_target else "root"
-    return {"id": mid, "name": name, "note": note, "address": ip, "user": user, "kind": kind, "builtin": True, "how": how}
+    device = isinstance(how, int)
+    kind = "device" if device else how if how in APIS else "windows" if how[0] == "windows" else "linux"
+    ssh_target = how[1] if kind == "windows" else how[0] if kind == "linux" else ""
+    user = "" if not ssh_target else ssh_target.split("@")[0] if "@" in ssh_target else "root"
+    return {"id": mid, "name": name, "note": note, "address": ip, "user": user, "kind": kind, "port": how if device else 0,
+            "up": UP.get(mid, ""), "builtin": True, "how": how}
+
+
+def port(m):
+    """The port that shows a machine is up."""
+    return m["port"] if m["kind"] == "device" else APIS[m["kind"]][0] if m["kind"] in APIS else 22
 
 
 def target(user, address, kind, command="sh -s"):
@@ -268,9 +285,12 @@ def entries():
         if base["user"] and ("address" in changed or "user" in changed):
             command = base["how"][1] if base["kind"] == "linux" else "sh -s"
             m["how"] = target(m["user"], m["address"], m["kind"], command)
+        if m["kind"] == "device":
+            m["how"] = m["port"]
         out.append(m)
     return out + [{"id": a["name"], "name": a["name"], "note": a.get("note") or "added by hand", "address": a["address"],
-                   "user": a["user"], "kind": a["kind"], "builtin": False, "how": target(a["user"], a["address"], a["kind"])}
+                   "user": a["user"], "kind": a["kind"], "port": a.get("port", 0), "up": a.get("up", ""), "builtin": False,
+                   "how": a["port"] if a["kind"] == "device" else target(a["user"], a["address"], a["kind"])}
                   for a in added()]
 
 
@@ -282,10 +302,23 @@ def listing():
     return [{k: v for k, v in m.items() if k != "how"} for m in entries()]
 
 
-def snapshot(run=ssh, probe=environment.reachable):
+def shells():
+    """Machines reached by SSH, each with where the Terminal page connects: [{id, name, target}]."""
+    return [{"id": m["id"], "name": m["name"], "target": m["how"][m["how"][0] == "windows"]}
+            for m in entries() if not m.get("removed") and m["kind"] in ("linux", "windows")]
+
+
+def snapshot(run=ssh, probe=environment.reachable, hour=None):
+    known = {m["id"]: m for m in entries()}
     machines = every()
+    hour = time.localtime().tm_hour if hour is None else hour
     with ThreadPoolExecutor(max(1, len(machines))) as pool:
-        return {"machines": list(pool.map(lambda m: read(m, run, probe), machines))}
+        rows = list(pool.map(lambda m: read(m, run, probe), machines))
+    for r in rows:
+        r["kind"] = known[r["id"]]["kind"]
+        if r["state"] == "off" and environment.expected(known[r["id"]]["up"], hour):
+            r.update(state="bad", error="Does not answer, and it should be up now.")
+    return {"machines": rows}
 
 
 UNLOAD = """$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'

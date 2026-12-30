@@ -9,6 +9,9 @@
 # Services shown on the System page. Buttons need system/backroom-control (see README).
 services = ["backroom", "cron", "ssh"]
 # fixed = { somedaemon = "Off on purpose" }        # services without buttons, and why
+# The folder under your home with your own notes, scripts (*.sh, *.py) and logs (*.log): offered on the Files, Logs
+# and Scheduled pages. docs/ARCHITECTURE.md in it, when there, is what a To do task tells Claude to read first.
+# notes = "lab"
 # Reachable from outside through a tunnel that checks who you are (Cloudflare Access):
 # public = "backroom.example.com"
 # tunnel_ip = "192.168.1.2"                        # only this address may use the public name
@@ -17,51 +20,54 @@ services = ["backroom", "cron", "ssh"]
 # Actions shown as buttons on the home page. Default: the first five.
 # quick = ["check-disks", "check-docker"]
 
-# Proxmox nodes, read over SSH as root. The first one answers for the whole cluster.
+# Proxmox nodes, read over SSH as root. One is enough: it answers for the whole
+# cluster, and the other nodes, the guests and their Docker containers are found from it. List more for when it is down.
 # [[nodes]]
 # name = "pve"
 # ip = "192.168.1.10"
 # ssh = false          # a cluster member to draw on the map but not ask over SSH
 
-# Guests of those nodes. docker = true: list the containers inside (LXC only, through `pct exec`).
-# [[guests]]
-# id = 101
-# node = "pve"
-# ip = "192.168.1.11"
-# docker = true
+# Services that fail on purpose or without harm: shown as fine, with your reason.
+# [[expected_failures]]
+# machine = "pve"      # a node or guest, by its name
+# service = "watchdog-mux"
+# reason = "no hardware watchdog"
 
-# Things that should answer on the network.
+# Things that should answer on the network. One at the address of a [[machines]] entry adds its hours and tile to it.
 # [[devices]]
 # name = "NAS"
 # ip = "192.168.1.30"
 # port = 5001
 # note = "backups; on in the evening"
-# hours = [20, 24]     # when it should be up. "always" (default) or "never": off is normal
+# hours = "20-24"      # when it should be up. "always" (default) or "never": off is normal
 # tile = true          # also a tile on the home page
 
-# Your web pages, grouped. container: the Docker container that serves it.
+# Your web pages, for Lab > Services and the home page. They can also be added and changed there.
+# runs_in: the container, guest, node or device that serves it; "guest/container" when two guests have one of that name.
 # [[links]]
 # group = "Apps"
 # name = "Portainer"
 # url = "https://portainer.lan:9443"
 # note = "Docker stacks"
-# container = "portainer"
-
-# [pages]                                           # page to open for a host, guest or device on the map
-# network = "https://192.168.1.1"
-# pve = "https://pve.lan:8006"
+# runs_in = "portainer"
 
 # [network]
 # label = "Home network"
 # unifi_console = "My Console"                      # name in UniFi Site Manager; key in ~/.unifi_key
 # tunnel_url = "https://ha.example.com/"            # any public name served through your tunnel
 # gate_url = "https://backroom.example.com/"        # must redirect to Cloudflare Access
+# discover = true                                   # tell you about new devices. Every few minutes it sends a packet to
+#                                                   # all 254 addresses of this machine's network, so it is off by default
+# local_domains = ["lab.example.com"]               # links under these are checked too, next to private addresses,
+#                                                   # bare names, .local, .lan, .home, .internal and .home.arpa
 
 # [home_assistant]                                  # long-lived token in ~/.ha_token
 # url = "http://homeassistant.local:8123"
 # power = "sensor.grid_power"                       # W
 # cost = "sensor.grid_cost_today"
 # peak = "sensor.grid_peak_demand"                  # W
+# rack = "sensor.rack_power"                        # W, kept as a trend
+# rack_label = "Rack power"
 # currency = "€"
 # notify = "mobile_app_your_phone"                  # notify service for phone pushes
 # ignore_batteries = ["phone", "car"]               # charged, not replaced
@@ -71,7 +77,7 @@ services = ["backroom", "cron", "ssh"]
 # hosts = ["nas.lan:5001", "pve.lan:8006"]
 
 # [health]
-# log = "homelab/healthcheck.log"                   # your own daily check, see README
+# log = "lab/healthcheck.log"                       # your own daily check, see README
 
 # Other computers for the Machines page. Read over SSH, nothing is installed on them.
 # [[machines]]
@@ -81,6 +87,8 @@ services = ["backroom", "cron", "ssh"]
 # address = "192.168.1.10"
 # ssh = "root@192.168.1.10"
 # os = "linux"                                      # or "windows"; "nas" (Synology DSM) or "unifi" need no ssh
+# hours = "always"                                  # or "20-24"; default "never": off is normal
+# tile = true                                       # also a tile on the home page
 # command = "sh -s"                                 # e.g. "pct exec 101 -- sh -s" through a Proxmox host
 
 # A machine with os = "nas": DSM's API, with the password in ~/.nas_pass.

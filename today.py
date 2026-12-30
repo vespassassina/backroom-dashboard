@@ -17,6 +17,7 @@ import urllib.request
 from datetime import datetime
 
 import actions
+import alerts
 
 HEALTH_MAX_AGE_H = 26
 DISK_MAX_PERCENT = 85
@@ -83,7 +84,8 @@ def cert_findings(home, now, read=cert_expiry):
     for host, port in CERTS:
         at, end = cert_seen.get((host, port), (0, None))
         if now - at >= CERT_CACHE_S:
-            end = read(cafile, host, port)
+            new = read(cafile, host, port)
+            end = end if new is None else new   # switched off says nothing about the certificate
             cert_seen[host, port] = (now, end)
         if end is None or end - now > CERT_WARN_DAYS * 86400:
             continue
@@ -113,7 +115,7 @@ def health_findings(path, now, add):
                 "bad", [])
 
 
-def findings(home, approvals_dir, problems, catalogue, now=None):
+def findings(home, approvals_dir, problems, catalogue, now=None, with_snoozed=False):
     now = time.time() if now is None else now
     out = []
 
@@ -152,13 +154,31 @@ def findings(home, approvals_dir, problems, catalogue, now=None):
         snoozed = {row["finding"] for row in db.execute("select finding from snoozes where until > ?", (now,))}
     finally:
         db.close()
-    shown = [f for f in out if f["id"] not in snoozed]
+    shown = [f for f in out if with_snoozed or f["id"] not in snoozed]
     return sorted(shown, key=lambda f: SEVERITY[f["severity"]])
 
 
 def view(home, approvals_dir, problems, catalogue):
     return {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "quick": config.get("today", "quick", []),
-            "findings": findings(home, approvals_dir, problems(), catalogue)}
+            "findings": sorted(findings(home, approvals_dir, problems(), catalogue) + posted(),
+                               key=lambda f: SEVERITY[f["severity"]])}
+
+
+def posted():
+    """Open inbox rows that only an outside source knows about; the others already are findings."""
+    return [{"id": f"alert:{a['id']}", "title": a["title"], "severity": a["severity"], "actions": [], "ask": None,
+             "detail": a["detail"] or f"Reported by {', '.join(a['sources'])}."}
+            for a in alerts.view()["open"] if a["state"] == "open" and not set(a["sources"]) & {"map", "env", "today"}]
+
+
+def snoozes(now=None):
+    """Finding id to the time its snooze ends."""
+    db = actions.connect()
+    try:
+        return {r["finding"]: r["until"] for r in db.execute(
+            "select finding, until from snoozes where until > ?", (time.time() if now is None else now,))}
+    finally:
+        db.close()
 
 
 def sensor(token, entity):
@@ -187,6 +207,8 @@ def snooze(fid, days):
         raise actions.Refused("Days must be a whole number from 1 to 60.")
     if not isinstance(fid, str) or not fid or len(fid) > 200:
         raise actions.Refused("Bad finding id.")
+    if fid.startswith("alert:") and fid[6:].isdigit():
+        return alerts.snooze(int(fid[6:]), days)
     until = time.time() + days * 86400
     db = actions.connect()
     try:
