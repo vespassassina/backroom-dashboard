@@ -19,7 +19,7 @@ import unittest.mock
 from datetime import datetime, timezone
 from unittest import mock
 
-from testlab import tmp
+from tests.testlab import tmp
 
 # Actions run fake scripts only. Nothing here touches a real system.
 FAKE = f"{tmp}/fake"

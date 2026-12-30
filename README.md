@@ -264,7 +264,7 @@ Settings → Account. Forgotten: delete `~/.config/backroom/auth.json`, run `pyt
 python3 -m unittest
 ```
 
-The tests use a throwaway home folder. The page is the files in `web/`; a new script or style must be listed in
+The tests are in `tests/` and use a throwaway home folder. The page is the files in `web/`; a new script or style must be listed in
 `WEB_FILES` in `backroom.py`.
 
 ## Licence

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-import testlab  # noqa: F401  first: it sets the home folder and settings
+from tests import testlab  # noqa: F401  first: it sets the home folder and settings
 import backroom
 import chat
 import explain
