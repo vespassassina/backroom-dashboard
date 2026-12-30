@@ -290,7 +290,7 @@ async function projectPage() {
 }
 
 views.Projects = async () => {
-  const listing = api('projects').then(d => { PROJ.favs = d.projects.filter(p => p.favourite && !p.hidden).map(p => p.name).sort((a, b) => a.localeCompare(b)); return d });
+  const listing = api('projects').then(d => { PROJ.favs = d.projects.filter(p => p.favourite && !p.hidden && p.activity != 'archived').map(p => p.name).sort((a, b) => a.localeCompare(b)); return d });
   if (PROJ.open) return (await Promise.all([projectPage(), listing]))[0];
   const d = await listing;
   PROJ.followed = '';
@@ -330,9 +330,10 @@ views.Projects = async () => {
     h('div', {class: 'pills'}, tagChips(p), pills(p)), progress(p), ownerTag(p), h('small', {class: 'dim date'}, PROJ.sort == 'created' ? (p.created ? when(p.created).slice(0, 10) : '') : changed(p)), h('div', {class: 'rowops'}, tagButton(p), hideButton(p, () => show('Projects'))));
   const FILTERS = {active: p => p.activity == 'active' || p.favourite, all: () => true, public: p => p.on_github && isPublic(p),
     private: p => p.on_github && !isPublic(p), blocked: p => p.report && p.report.status == 'blocked',
-    'not on GitHub': p => !p.on_github || p.local.some(l => !l.linked), 'missing structure': p => p.activity != 'archived' && missing(p).length};
-  // A hidden project shows only under "hidden".
-  for (const [k, f] of Object.entries(FILTERS)) FILTERS[k] = p => !p.hidden && f(p);
+    'not on GitHub': p => !p.on_github || p.local.some(l => !l.linked), 'missing structure': p => missing(p).length};
+  // A hidden project shows only under "hidden", an archived repo only under "archived".
+  for (const [k, f] of Object.entries(FILTERS)) FILTERS[k] = p => !p.hidden && p.activity != 'archived' && f(p);
+  FILTERS.archived = p => !p.hidden && p.activity == 'archived';
   FILTERS.hidden = p => !!p.hidden;
   const draw = () => {
     const found = d.projects.filter(p => FILTERS[PROJ.show](p) && (!PROJ.owner || p.owner == PROJ.owner)

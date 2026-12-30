@@ -52,7 +52,8 @@ page grows the matching tiles. What you do not configure is not shown.
 ### Projects
 
 - One card per repo on GitHub and per local folder: status, epics, sprints and tasks, a project map, files and
-  releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list. A git tag
+  releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list. Archived repositories stay out of
+  the way until you choose to see them. A git tag
   on the latest commit shows as its version.
 - Your own **tags**: add them to a project, filter by them, rename or delete them in one list.
 - Spec, Design, Plan and Build buttons start an agent on the project.
