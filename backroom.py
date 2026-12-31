@@ -1350,7 +1350,8 @@ def gather_new(names, snoozed):
             unifi = None   # the neighbour table still says who is new
     else:
         unifi = [], [], []   # nothing to wait for: the neighbour table is all there is
-    data = discovery.look(unifi, discovery.sweep())
+    discovery.look(unifi, discovery.sweep())
+    data = discovery.profile()
     # One look is enough for a newcomer: it is not a fault that may pass.
     alerts.sync("new", discovery.alarms(data, known_addresses()), names, seen=alerts.SEEN)
 

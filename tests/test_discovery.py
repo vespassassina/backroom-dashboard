@@ -1,4 +1,5 @@
 import os
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -68,6 +69,27 @@ class Discovery(unittest.TestCase):
         self.assertEqual(discovery.found(["192.168.1.60"])["found"][0]["status"], "notmine")
         with self.assertRaises(actions.Refused):
             discovery.decide(PHONE, "maybe")
+
+    def test_a_new_device_is_asked_about_itself(self):
+        def name(text):
+            return b"".join(bytes([len(p)]) + p.encode() for p in text.split(".")) + b"\0"
+
+        def record(owner, kind, value):
+            return name(owner) + struct.pack(">HHIH", kind, 1, 120, len(value)) + value
+
+        def reply(ip, question):
+            answers = record(question, 12, name("iPad-42.local")) + record("x._device-info", 16, b"\x0dmodel=J171aAP")
+            return discovery.records(struct.pack(">6H", 0, 0x8400, 0, 2, 0, 0) + answers)
+
+        self.look([])
+        self.look([client(PHONE, last_uplink_name="AP upstairs")])
+        data = discovery.profile(lambda ip: discovery.probe(ip, reply, lambda *_: True))
+        item = discovery.alarms(data)[0]
+        self.assertIn("iPad-42", item["title"])
+        for said in ("model J171aAP", "iPhone or iPad", "via AP upstairs"):
+            self.assertIn(said, item["detail"])
+        self.assertEqual(discovery.profile(self.fail)["devices"][PHONE]["tries"], 1)   # answered: not asked again
+        self.assertEqual(discovery.records(b"\0" * 4 + b"\xff" * 20), [])   # nonsense is not an error
 
     def test_only_answered_neighbours_count(self):
         text = ("IP address  HW type  Flags  HW address  Mask  Device\n"

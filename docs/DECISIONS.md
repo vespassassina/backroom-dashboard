@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-31: A new device is asked what it is
+
+- A new-device alert with only a private address said nothing useful. UniFi's device-type code did not help either
+  (an iPad and a network switch had the same one).
+- Backroom now asks the newcomer for its local name and model (multicast DNS, sent to it alone) and checks the port
+  an iPhone or iPad keeps open. The alert also says which access point or switch it is on.
+- Only new devices, at most five looks each. What it answers is chosen by the device: cleaned, cut, a clue and not proof.
+
 ## 2026-12-30: update check, no self-update
 
 Backroom compares the public repository's `main` with its own history, so only a clone can be behind. It never

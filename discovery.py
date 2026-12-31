@@ -7,6 +7,7 @@ the map is never changed by itself.
 import json
 import os
 import socket
+import struct
 import threading
 import time
 
@@ -21,6 +22,8 @@ ARP = "/proc/net/arp"
 VERDICTS = ("mine", "notmine")
 NOT_MINE = "Note its address, block it in your router or UniFi, then change the password of the Wi-Fi it used."
 _lock = threading.Lock()
+TRIES = 5            # a phone that sleeps may not answer the first look
+APPLE_SYNC = 62078   # the port an iPhone or iPad keeps open
 
 
 def path():
@@ -93,6 +96,97 @@ def suggestion(d):
     return ""
 
 
+def read_name(packet, at):
+    """(a DNS name, where reading goes on). Follows the back-references, but not forever."""
+    parts, after = [], None
+    for _ in range(64):
+        size = packet[at]
+        if size >= 0xC0:
+            after = at + 2 if after is None else after
+            at = ((size & 0x3F) << 8) | packet[at + 1]
+        elif size:
+            parts.append(packet[at + 1:at + 1 + size].decode("utf-8", "replace"))
+            at += 1 + size
+        else:
+            return ".".join(parts), at + 1 if after is None else after
+    raise ValueError("name does not end")
+
+
+def records(packet):
+    """(type, value) of a DNS answer's PTR (12: a name) and TXT (16: a list of strings) records."""
+    found = []
+    try:
+        counts = struct.unpack(">6H", packet[:12])
+        at = 12
+        for _ in range(counts[2]):
+            at = read_name(packet, at)[1] + 4
+        for _ in range(sum(counts[3:])):
+            at = read_name(packet, at)[1]
+            kind, _, _, size = struct.unpack(">HHIH", packet[at:at + 10])
+            at += 10
+            if kind == 12:
+                found.append((kind, read_name(packet, at)[0]))
+            elif kind == 16:
+                texts, i = [], at
+                while i < at + size:
+                    texts.append(packet[i + 1:i + 1 + packet[i]].decode("utf-8", "replace"))
+                    i += 1 + packet[i]
+                found.append((kind, texts))
+            at += size
+    except (IndexError, ValueError, struct.error):
+        pass   # the device wrote it: keep what could be read
+    return found
+
+
+def mdns(ip, name):
+    """Ask one device a multicast DNS question, sent to it alone."""
+    question = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0" + struct.pack(">2H", 12, 0x8001)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1.5)
+        try:
+            s.connect((ip, 5353))
+            s.send(struct.pack(">6H", 0, 0, 1, 0, 0, 0) + question)
+            return records(s.recv(4096))
+        except OSError:
+            return []
+
+
+def port_open(ip, port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex((ip, port)) == 0
+
+
+def probe(ip, ask=mdns, is_open=port_open):
+    """What a device says about itself: its own name, its model code, and whether it behaves like an iPhone or iPad."""
+    out = {}
+    for kind, value in ask(ip, ".".join(reversed(ip.split("."))) + ".in-addr.arpa"):
+        if kind == 12:
+            out["self_name"] = alerts.clean(value.removesuffix(".local"), 60)
+    for kind, value in ask(ip, "_companion-link._tcp.local"):
+        for text in value if kind == 16 else []:
+            if text.startswith("model="):
+                out["model"] = alerts.clean(text[6:], 40)
+    if is_open(ip, APPLE_SYNC):
+        out["hint"] = "behaves like an iPhone or iPad"
+    return out
+
+
+def profile(ask=probe):
+    """Ask the new devices about themselves, outside the lock: they can be slow to answer."""
+    due = {mac: d["ip"] for mac, d in load()["devices"].items()
+           if d["status"] == "new" and d.get("ip") and not d.get("self_name") and d.get("tries", 0) < TRIES}
+    said = {mac: ask(ip) for mac, ip in due.items()}
+    with _lock:
+        data = load()
+        for mac, answer in said.items():
+            if mac in data["devices"]:
+                data["devices"][mac].update(answer, tries=data["devices"][mac].get("tries", 0) + 1)
+        if said:
+            store(data)
+    return data
+
+
 def described(c):
     """A UniFi client as we keep it. Its names are chosen by the device: cleaned and cut."""
     def text(*keys):
@@ -147,13 +241,16 @@ def unmapped(data, known_addresses=()):
 
 
 def label(d):
-    return d.get("name") or d.get("maker") or d["mac"]
+    return d.get("name") or d.get("self_name") or d.get("maker") or d["mac"]
 
 
 def item(d):
     where = {"wired": "cable", "wifi": "Wi-Fi"}.get(d.get("link"), "")
     where = " ".join(filter(None, (where, d.get("network"))))
-    facts = " · ".join(filter(None, (d.get("maker"), d.get("ip"), where, d["mac"],
+    if d.get("above"):
+        where = " ".join(filter(None, (where, "via " + d["above"])))
+    model = f"model {d['model']}" if d.get("model") else ""
+    facts = " · ".join(filter(None, (d.get("maker"), model, d.get("hint"), d.get("ip"), where, d["mac"],
                                      time.strftime("first seen %Y-%m-%d %H:%M", time.localtime(d["first"])))))
     return alerts.item(d["mac"], f"New device {d['mac']}", f"New on the network: {label(d)}",
                        ". ".join(filter(None, (facts, suggestion(d)))))
