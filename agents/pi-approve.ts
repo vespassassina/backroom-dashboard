@@ -31,6 +31,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const mode = process.env.BACKROOM_MODE;
+		if (mode === "full") return; // turned on in a profile or the project: nothing asks
 		const path = String(event.input?.path ?? event.input?.file_path ?? ".");
 		const inside = within(ctx.cwd, path);
 		if (inside && READS.includes(event.toolName)) return;

@@ -1,0 +1,100 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+from tests import testlab  # noqa: F401  first: it sets the home folder and settings
+import actions
+import backroom
+import drivers
+import machines
+import profiles
+import sessiond
+import workspace
+
+BOX = {"name": "Build Box", "address": "10.0.0.9", "user": "dev", "kind": "linux"}
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        for patch in (mock.patch.dict(os.environ, {"BACKROOM_HOME": self.home}),
+                      mock.patch.object(machines, "added_path", lambda: os.path.join(self.home, "machines.json"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        workspace.create("demo")
+        with open(machines.added_path(), "w") as f:
+            json.dump([BOX], f)
+
+    def test_later_layers_win_and_say_where_they_came_from(self):
+        profiles.write(profiles.master_path(), {"defaults": {"model": "haiku", "mode": "plan"}})
+        profiles.save_profile("build", "acceptEdits", {"Build Box": {"use": "builds"}})
+        profiles.save_project("demo", "build", effort="low")
+        got = profiles.effective("demo", mode="default")["settings"]
+        self.assertEqual(got["model"], {"value": "haiku", "from": "master"})
+        self.assertEqual(got["effort"], {"value": "low", "from": "project"})
+        self.assertEqual(got["mode"], {"value": "default", "from": "this session"})
+        self.assertEqual(profiles.effective("demo")["settings"]["mode"], {"value": "acceptEdits", "from": "profile build"})
+
+    def test_a_session_gets_ssh_that_knows_only_its_machines(self):
+        profiles.save_profile("build", "", {"Build Box": {"use": "builds"}})
+        profiles.save_project("demo", "build")
+        rows = profiles.effective("demo")["machines"]
+        session = {"id": "abc", "setup": json.dumps({"machines": rows})}
+        env = drivers.Driver(session, None, None, None, None).env()
+        bin_dir = profiles.ssh_dir("abc") + "/bin"
+        self.assertTrue(env["PATH"].startswith(bin_dir + os.pathsep))
+        # ssh itself says what the config means.
+        seen = subprocess.run([f"{bin_dir}/ssh", "-G", "build-box"], capture_output=True, text=True, check=True).stdout
+        for line in ("hostname 10.0.0.9", "user dev", "batchmode yes"):
+            self.assertIn(line, seen)
+        self.assertIn("- build-box: builds", drivers.about(session))
+        profiles.drop("abc")
+        self.assertFalse(os.path.exists(bin_dir))
+
+    def test_nothing_wrong_is_accepted_or_guessed(self):
+        for bad in (lambda: profiles.save_profile("x", "", {"nope": {}}),
+                    lambda: profiles.save_profile("x", "root", {}),
+                    lambda: profiles.save_profile("../x"),
+                    lambda: profiles.save_profile("x", "", {"Build Box": {"key": "a b"}}),
+                    lambda: profiles.save_project("demo", "missing")):
+            with self.assertRaises(actions.Refused):
+                bad()
+        profiles.save_profile("build")
+        profiles.save_project("demo", "build")
+        profiles.delete_profile("build")
+        with self.assertRaises(actions.Refused):   # not silently "no profile"
+            profiles.effective("demo")
+        with open(profiles.project_path("demo"), "w") as f:
+            f.write("{broken")
+        with self.assertRaises(actions.Refused):
+            profiles.effective("demo")
+
+    def test_what_the_page_calls(self):
+        self.assertIn("saved", backroom.profile_call(profiles.save_profile, "build", "plan", {"Build Box": {}})["message"])
+        backroom.profile_call(profiles.save_project, "demo", "build", model="haiku")
+        view = backroom.profile_view("demo")
+        self.assertEqual(view["project"], {"model": "haiku", "profile": "build"})
+        self.assertEqual(view["effective"]["machines"][0]["address"], "10.0.0.9")
+        backroom.profile_call(profiles.delete_profile, "build")
+        self.assertIn("is gone", backroom.profile_view("demo")["problem"])
+
+    def test_full_access_only_where_it_was_turned_on(self):
+        runner = sessiond.Runner()
+        with mock.patch.object(runner, "deliver"):
+            with self.assertRaises(actions.Refused):
+                runner.start("demo", "hi", mode="full")
+            profiles.save_project("demo", "", mode="full")
+            sid = runner.start("demo", "hi")["id"]
+        session = sessiond.sessions.get(sid)
+        self.assertEqual(session["mode"], "full")
+        args = drivers.Claude(session, None, None, None, None).command(False)
+        self.assertEqual(args[args.index("--permission-mode") + 1], "bypassPermissions")
+
+
+if __name__ == "__main__":
+    unittest.main()

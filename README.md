@@ -223,6 +223,12 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 
 Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
 
+**Profiles.** On a project's **Profile** tab, make a profile: a mode and the SSH machines it may use, each with what it
+is for and, if you like, its own key file. The project picks one with a click. A new session then has `ssh`, `scp`,
+`rsync` and git-over-SSH set to know those machines by name. This keeps projects apart and stops mistakes; it is not a
+wall, since agents run as the same user. **Full access** mode means nothing asks: it works only where a profile or the
+project turns it on.
+
 **Other agents.** Under **Agents** on the Sessions tab you can install Codex and Pi for the service's user (needs Node
 22.19 or newer and npm), then sign in to each from the Terminal. Pi has no approvals of its own: Backroom loads
 `agents/pi-approve.ts` into it and sends nothing unless that loaded. Codex and Pi sessions do not get Backroom's own

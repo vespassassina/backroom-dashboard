@@ -1,6 +1,7 @@
 # Backroom workspaces
 
-Status: spec, 2026-12-31. Steps 1 and 2 built; step 3 built, not yet tried with signed-in Codex or Pi accounts.
+Status: spec, 2026-12-31. Steps 1 and 2 built; step 3 built, not yet tried with signed-in Codex or Pi accounts;
+step 4 built except per-profile `secrets` and `mcp`.
 Sign-in is done in the Terminal, not yet by a link and code on the page. Feature ideas: [features.md](features.md). Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
 (MIT); copied code keeps its notice.
 
@@ -81,8 +82,11 @@ The project page shows the effective result and where each line came from.
 A profile is a named set, defined in the master and picked per project (one click to switch):
 
 ```json
-{"name": "build", "mode": "auto", "machines": ["gpu-pc", "mac"], "secrets": ["github"], "mcp": ["backroom"]}
+{"defaults": {"model": "sonnet"},
+ "profiles": {"build": {"mode": "auto", "machines": {"gpu-pc": {"use": "GPU"}, "mac": {"use": "build", "key": "~/.ssh/mac"}}}}}
 ```
+
+`~/backroom-master/profiles.json`. `secrets` and `mcp` per profile are not built yet.
 
 - A **machine** is a name, SSH target, key file, OS and what it is for (GPU, build, deploy, test). The list comes
   from the Machines page.

@@ -18,6 +18,8 @@ import approvals
 import chat
 import config
 import drivers
+import profiles
+import projects
 import sessions
 
 IDLE_S = 900   # a waiting process is closed after this; the next message resumes the conversation
@@ -40,13 +42,26 @@ class Runner:
         if self.working() >= self.limit:
             raise actions.Refused(f"{self.limit} sessions are already working. Wait for one, or stop it.", 429)
 
-    def start(self, project, text, mode="default", model="", effort="", own_copy=True, agent="claude"):
-        if mode not in chat.MODES or model not in chat.MODELS or effort not in chat.EFFORTS:
-            raise actions.Refused("Bad mode, model or effort.")
+    def start(self, project, text, mode="", model="", effort="", own_copy=True, agent=""):
+        """What is left empty comes from the project and the master (profiles.effective)."""
+        name = projects.get(project)["name"]
+        setup = profiles.effective(name, agent=agent, mode=mode, model=model, effort=effort)
+        value = {k: v["value"] for k, v in setup["settings"].items()}
+        agreed = profiles.effective(name)["settings"]["mode"]["value"]
+        if value["mode"] in profiles.ENABLED_ONLY and value["mode"] != agreed:
+            raise actions.Refused(f"{profiles.MODES[value['mode']]} is turned on in a profile or the project, "
+                                  "not for one session.", 409)
+        agent, mode = value["agent"], value["mode"]
+        if agent != "claude":   # a model or effort from the master or project is Claude's
+            if model or effort:
+                raise actions.Refused("Model and effort are set in that agent's own settings.")
+            value["model"] = value["effort"] = ""
+        model, effort = value["model"], value["effort"]
+        note = ""
+        if mode == "auto" and agent != "claude":
+            mode, note = "default", "This agent has no Auto mode: it asks before it acts."
         if agent not in drivers.DRIVERS:
             raise actions.Refused("Backroom has no driver for that agent.")
-        if agent != "claude" and (model or effort):
-            raise actions.Refused("Model and effort are set in that agent's own settings.")
         if agent != "claude" and not agents.binary(agent):
             raise actions.Refused(f"{agents.entry(agent)['name']} is not installed. Install it under Agents.", 409)
         text = self.message(text)
@@ -57,9 +72,12 @@ class Runner:
             now = time.time()
             with sessions.connect() as db:
                 db.execute("INSERT INTO sessions (id, project, title, cwd, branch, mode, model, effort, state, created, "
-                           "updated, agent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                           "updated, agent, setup) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                            (sid, project, actions.redact(text.split("\n")[0][:80]), cwd, branch, mode, model, effort,
-                            "working", now, now, agent))
+                            "working", now, now, agent,
+                            json.dumps({"profile": setup["profile"], "machines": setup["machines"]})))
+            if note:
+                sessions.add_event(sid, "error", note)
             self.deliver(sid, text)
         return {"id": sid}
 

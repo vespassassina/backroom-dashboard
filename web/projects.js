@@ -232,6 +232,7 @@ const TABS = {
   },
 
   Sessions: p => sessionsTab(p),
+  Profile: p => profileTab(p),
   Chat(p) {
     const box = h('div', {}), text = h('textarea', {rows: 3, placeholder: `Ask or tell an agent about ${p.name}`, 'aria-label': 'First message'});
     const load = () => api('project/sessions?name=' + encodeURIComponent(p.name)).then(list => put(box, list.length ? list.map(c =>

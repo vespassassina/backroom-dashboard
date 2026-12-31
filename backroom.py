@@ -46,6 +46,7 @@ import notify
 import jobs
 import github
 import permissions
+import profiles
 import storage
 import actions
 import agents
@@ -1498,6 +1499,7 @@ def create_project(b):
 
 def delete_project(name, confirm):
     message = action_call(workspace.delete, name, confirm, chat.busy)
+    profiles.forget(name)
     audit(f"project {name} deleted from this box")
     return {"message": message}
 
@@ -1505,6 +1507,27 @@ def delete_project(name, confirm):
 def project_sessions(name):
     asking = {q["sid"] for q in approvals.pending(APPROVALS)}
     return {"sessions": [dict(s, needs=s["id"] in asking) for s in agent_sessions.listing(name)]}
+
+
+def profile_view(name):
+    """Everything the Profile tab shows; `problem` says why a session cannot start as things are."""
+    name = action_call(projects.get, name)["name"]
+    shared = action_call(profiles.master)
+    view = {"profiles": shared["profiles"], "defaults": shared["defaults"], "modes": profiles.MODES,
+            "project": action_call(profiles.read, profiles.project_path(name)),
+            "machines": [{"id": m["id"], "name": m["name"]} for m in machines.shells()], "effective": None, "problem": ""}
+    try:
+        view["effective"] = profiles.effective(name)
+    except actions.Refused as e:
+        view["problem"] = str(e)
+    return view
+
+
+def profile_call(what, *args, **kwargs):
+    message = action_call(what, *args, **kwargs)
+    audit(message.split(".")[0].lower() if what != profiles.save_project else f"profile of {args[0]} set to "
+          f"{args[1] or 'none'} ({', '.join(f'{k} {v}' for k, v in kwargs.items() if v) or 'no own settings'})")
+    return {"message": message}
 
 
 def session_poll(sid, after):
@@ -1520,7 +1543,10 @@ def install_agent(agent):
 
 def session_call(what, **request):
     result = action_call(agent_sessions.call, cmd=what, **request)
-    audit(f"session {result['id']} {what}" + (f" in {request['project']} ({request['mode']})" if what == "start" else ""))
+    where = ""
+    if what == "start":
+        where = f" in {request['project']} ({action_call(agent_sessions.get, result['id'])['mode']})"
+    audit(f"session {result['id']} {what}{where}")
     return result
 
 
@@ -1771,6 +1797,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/storage": lambda: storage.caches(HOME),
             "/api/agents": lambda: {"agents": agents.status()},
             "/api/sessions": lambda: project_sessions(q["project"]),
+            "/api/profiles": lambda: profile_view(q["project"]),
             "/api/session": lambda: session_poll(q["id"], q.get("after")),
             "/api/chat/sessions": chat_sessions,
             "/api/chat/family": lambda: chat_family(q["id"]),
@@ -1815,10 +1842,15 @@ class Handler(BaseHTTPRequestHandler):
                                             b.get("model", ""), b.get("effort", "")),
             "/api/chat/stop": lambda: stop_chat(b["id"]),
             "/api/agents/install": lambda: install_agent(b["id"]),
-            "/api/session/start": lambda: session_call("start", project=b["project"], text=b["text"], mode=b.get("mode", "default"),
-                                                       agent=b.get("agent", "claude"),
+            "/api/session/start": lambda: session_call("start", project=b["project"], text=b["text"], mode=b.get("mode", ""),
+                                                       agent=b.get("agent", ""),
                                                        model=b.get("model", ""), effort=b.get("effort", ""),
                                                        own_copy=b.get("own_copy") is not False),
+            "/api/profile/save": lambda: profile_call(profiles.save_profile, b["name"], b.get("mode", ""), b.get("machines", {})),
+            "/api/profile/delete": lambda: profile_call(profiles.delete_profile, b["name"]),
+            "/api/project/profile": lambda: profile_call(profiles.save_project, action_call(projects.get, b["project"])["name"],
+                b.get("profile", ""), agent=b.get("agent", ""), mode=b.get("mode", ""), model=b.get("model", ""),
+                effort=b.get("effort", "")),
             "/api/session/send": lambda: session_call("send", id=b["id"], text=b["text"]),
             "/api/session/stop": lambda: session_call("stop", id=b["id"]),
             "/api/session/remove": lambda: {"message": action_call(agent_sessions.remove, b["id"])},

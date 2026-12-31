@@ -15,21 +15,30 @@ const sessionState = s => pill(s.needs ? 'needs you' : s.state, s.needs || s.sta
 async function sessionList(p, box) {
   const text = h('textarea', {rows: 3, placeholder: 'What should the agent do?', 'aria-label': 'First message'});
   const pick = (label, values) => h('select', {'aria-label': label}, values.map(([v, t]) => h('option', {value: v}, t)));
-  const mode = pick('Mode', [['default', 'Ask me'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan only']]);
+  const mode = pick('Mode', [['', 'Project\'s mode'], ['default', 'Ask me'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan only']]);
+  const will = h('p', {class: 'dim'});
+  let usual = 'claude';
   const model = pick('Model', [['', 'Default model'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]);
   const own = h('input', {type: 'checkbox', checked: true});
-  const rows = h('div', {}), catalogue = h('details', {}), agent = pick('Agent', [['claude', 'Claude Code']]);
-  const chosen = () => { model.hidden = agent.value != 'claude' };
+  const rows = h('div', {}), catalogue = h('details', {}), agent = pick('Agent', [['', 'Project\'s agent']]);
+  const chosen = () => { model.hidden = (agent.value || usual) != 'claude' };
+  api('profiles?project=' + encodeURIComponent(p.name)).then(v => {
+    if (!v.effective) { will.className = 'warn'; put(will, v.problem); return }
+    const e = v.effective, set = e.settings;
+    usual = set.agent.value; chosen();
+    put(will, `Profile ${e.profile || 'none'} · ${set.agent.value} · ${v.modes[set.mode.value]}`,
+      e.machines.length ? ' · SSH: ' + e.machines.map(m => m.id).join(', ') : ' · no machines');
+  }).catch(() => {});
   agent.onchange = chosen;
   agentList(catalogue, agent, chosen);
   put(box, h('form', {class: 'keyform', onsubmit: async e => {
     e.preventDefault();
     try {
       const r = await api('session/start', {project: p.name, text: text.value, mode: mode.value, agent: agent.value,
-        model: agent.value == 'claude' ? model.value : '', own_copy: own.checked});
+        model: model.hidden ? '' : model.value, own_copy: own.checked});
       SESS.open = r.id; sessionView(p, box);
     } catch (err) {}
-  }}, text, h('div', {class: 'row'}, agent, mode, model, h('label', {}, own, ' Own copy (git worktree)')),
+  }}, text, will, h('div', {class: 'row'}, agent, mode, model, h('label', {}, own, ' Own copy (git worktree)')),
     h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn go'}, 'Start session'))), rows, catalogue);
   try {
     const list = (await api('sessions?project=' + encodeURIComponent(p.name))).sessions;
@@ -42,7 +51,7 @@ async function sessionList(p, box) {
 async function agentList(box, choice, chosen) {
   let list;
   try { list = (await api('agents')).agents } catch (e) { return }
-  put(choice, list.filter(a => a.installed).map(a => h('option', {value: a.id}, a.name)));
+  put(choice, h('option', {value: ''}, 'Project\'s agent'), list.filter(a => a.installed).map(a => h('option', {value: a.id}, a.name)));
   chosen();
   const install = a => async () => {
     if (!confirm(`Run this on the server?\n\n${a.install}`)) return;
@@ -99,4 +108,73 @@ async function sessionView(p, box) {
     SESS.timer = setTimeout(poll, r.events.length == 500 ? 0 : s.state == 'working' ? 1000 : 5000);
   }
   poll();
+}
+
+// What sessions of this project get: the profile (one click to switch), the project's own settings, and the profiles.
+function profileTab(p) {
+  const box = h('div', {}, h('p', {class: 'dim'}, 'Reading…'));
+  profileDraw(p, box);
+  return box;
+}
+
+async function profileDraw(p, box) {
+  let v;
+  try { v = await api('profiles?project=' + encodeURIComponent(p.name)) } catch (e) { put(box, h('p', {class: 'warn'}, e.message)); return }
+  const names = Object.keys(v.profiles).sort(), own = v.project;
+  const redraw = () => profileDraw(p, box);
+  const save = async change => {
+    try { say((await api('project/profile', {project: p.name, ...own, ...change})).message) } catch (e) {}
+    redraw();
+  };
+  const choose = (key, label, values) => {
+    const el = h('select', {'aria-label': label, onchange: () => save({[key]: el.value})},
+      values.map(([value, text]) => h('option', {value}, text)));
+    el.value = own[key] || '';
+    return h('label', {}, label, ' ', el);
+  };
+  const e = v.effective;
+  put(box,
+    v.problem ? h('p', {class: 'warn'}, v.problem) : null,
+    h('h3', {}, 'Profile'),
+    h('div', {class: 'btns'}, ['', ...names].map(n => btn(n || 'None', () => save({profile: n}), (own.profile || '') == n ? 'go' : ''))),
+    h('div', {class: 'row'},
+      choose('agent', 'Agent', [['', 'Not set'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi']]),
+      choose('mode', 'Mode', [['', 'Not set'], ...Object.entries(v.modes)]),
+      choose('model', 'Model', [['', 'Not set'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]),
+      choose('effort', 'Effort', [['', 'Not set'], ...['low', 'medium', 'high', 'xhigh', 'max'].map(x => [x, x])])),
+    e ? [h('h3', {}, 'A new session gets'),
+      Object.entries(e.settings).map(([k, s]) => h('div', {class: 'row'}, h('b', {}, label(k)),
+        h('span', {class: 'grow'}, k == 'mode' ? v.modes[s.value] : s.value || 'the agent\'s own'), h('small', {class: 'dim'}, 'from ' + s.from))),
+      e.machines.length ? e.machines.map(m => h('div', {class: 'row'}, h('b', {}, m.id), h('span', {class: 'grow'}, m.use),
+        h('small', {class: 'dim'}, `${m.user}@${m.address}${m.key ? ' · ' + m.key : ''}`)))
+        : h('p', {class: 'dim'}, 'No machines.')] : null,
+    h('h3', {}, 'Profiles'), h('p', {class: 'dim'}, 'Shared by all projects, kept in ~/backroom-master/profiles.json.'),
+    names.map(n => h('div', {class: 'row'}, h('b', {class: 'grow'}, n),
+      h('small', {class: 'dim'}, Object.keys(v.profiles[n].machines || {}).join(', ') || 'no machines'),
+      btn('Edit', () => profileForm(v, n, redraw)))),
+    h('div', {class: 'btns'}, btn('New profile', () => profileForm(v, '', redraw))));
+}
+
+function profileForm(v, name, after) {
+  const was = v.profiles[name] || {machines: {}};
+  const called = h('input', {placeholder: 'Name, for example build', 'aria-label': 'Name', value: name, disabled: !!name});
+  const mode = h('select', {'aria-label': 'Mode'}, [['', 'Mode not set'], ...Object.entries(v.modes)].map(([value, t]) => h('option', {value}, t)));
+  mode.value = was.mode || '';
+  const rows = v.machines.map(m => {
+    const had = (was.machines || {})[m.id];
+    return {id: m.id, name: m.name, on: h('input', {type: 'checkbox', checked: !!had}),
+      use: h('input', {placeholder: 'What it is for: GPU, build, deploy, test', 'aria-label': `What ${m.name} is for`, value: had?.use || ''}),
+      key: h('input', {placeholder: 'Key file (empty: the usual one)', 'aria-label': `Key for ${m.name}`, value: had?.key || '', autocapitalize: 'none'})};
+  });
+  const send = async (path, body) => {
+    try { say((await api(path, body)).message); d.close(); after() } catch (e) {}
+  };
+  const d = sheet(name ? `Profile ${name}` : 'New profile', h('form', {class: 'keyform', onsubmit: e => {
+    e.preventDefault();
+    send('profile/save', {name: called.value.trim(), mode: mode.value,
+      machines: Object.fromEntries(rows.filter(r => r.on.checked).map(r => [r.id, {use: r.use.value, key: r.key.value}]))});
+  }}, called, mode,
+    rows.length ? rows.map(r => h('div', {}, h('label', {}, r.on, ' ' + r.name), r.use, r.key)) : h('p', {class: 'dim'}, 'No SSH machines yet: add them under Lab, Machines.'),
+    h('div', {class: 'btns'}, name ? btn('Delete', () => confirm(`Delete the profile ${name}?`) && send('profile/delete', {name}), 'del') : null,
+      h('button', {type: 'submit', class: 'btn go'}, 'Save'))));
 }

@@ -10,6 +10,7 @@ import sqlite3
 import time
 
 import actions
+import profiles
 import projects
 import workspace
 
@@ -39,7 +40,7 @@ def connect():
     db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, "
                "time REAL, type TEXT, text TEXT)")
     have = {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}
-    for column, default in (("agent", "claude"), ("ref", "")):   # sessions.db from before there were other agents
+    for column, default in (("agent", "claude"), ("ref", ""), ("setup", "")):   # columns that older sessions.db files lack
         if column not in have:
             db.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
     db.execute("CREATE INDEX IF NOT EXISTS events_session ON events (session, seq)")
@@ -116,6 +117,7 @@ def remove(sid):
     with connect() as db:
         db.execute("DELETE FROM events WHERE session = ?", (sid,))
         db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+    profiles.drop(sid)
     kept = f" Its branch {session['branch']} is kept." if session["branch"] else ""
     return f"Session removed.{kept}"
 
@@ -123,6 +125,8 @@ def remove(sid):
 def forget(project):
     """The project is being deleted: drop its sessions."""
     with connect() as db:
+        for row in db.execute("SELECT id FROM sessions WHERE lower(project) = lower(?)", (project,)):
+            profiles.drop(row["id"])
         db.execute("DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE lower(project) = lower(?))", (project,))
         db.execute("DELETE FROM sessions WHERE lower(project) = lower(?)", (project,))
 

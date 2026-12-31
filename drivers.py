@@ -11,6 +11,7 @@ import actions
 import agents
 import chat
 import cockpit
+import profiles
 import workspace
 
 APP = os.path.dirname(os.path.abspath(__file__))
@@ -18,9 +19,15 @@ ABOUT = ("You are working on a project in a Backroom session. The user follows i
          "be concise, and say what you did and what is left.")
 
 
-def about():
+def about(session):
     shared = workspace.shared_prompt()
-    return ABOUT + (f"\n\nShared rules for every project:\n{shared}" if shared else "")
+    reach = profiles.about(machines_of(session))
+    return ABOUT + (f"\n\nShared rules for every project:\n{shared}" if shared else "") + (f"\n\n{reach}" if reach else "")
+
+
+def machines_of(session):
+    """The machines the session was started with."""
+    return json.loads(session.get("setup") or "{}").get("machines") or []
 
 
 def brief(data):
@@ -43,7 +50,10 @@ class Driver:
         self.session, self.write, self.emit, self.done, self.ask = session, write, emit, done, ask
 
     def env(self):
-        return agents.env()
+        """The agent's environment, with the session's own ssh first on the PATH when it has machines."""
+        env = agents.env()
+        bin_dir = profiles.ssh_setup(self.session["id"], machines_of(self.session))
+        return dict(env, PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', os.defpath)}") if bin_dir else env
 
     def begin(self):
         """Whatever the agent needs before the first message."""
@@ -61,13 +71,14 @@ class Claude(Driver):
         args += chat.backroom_tools(s["mode"], s["id"])
         args += ["--model", s["model"]] if s["model"] else []
         args += ["--effort", s["effort"]] if s["effort"] else []
-        args += ["--permission-mode", s["mode"]] if s["mode"] != "default" else []
-        args += ["--append-system-prompt", about()]
+        mode = "bypassPermissions" if s["mode"] == "full" else s["mode"]
+        args += ["--permission-mode", mode] if mode != "default" else []
+        args += ["--append-system-prompt", about(s)]
         return args + (["--resume", s["id"]] if resume else ["--session-id", s["id"]])
 
     def env(self):
         # Longer than approvals.WAIT, or the question times out under the user.
-        return dict(agents.env(), MCP_TOOL_TIMEOUT="660000")
+        return dict(super().env(), MCP_TOOL_TIMEOUT="660000")
 
     def send(self, text):
         self.write({"type": "user", "message": {"role": "user", "content": text}})
@@ -91,7 +102,7 @@ class Codex(Driver):
     """`codex app-server`: JSON-RPC, one thread per session; the thread's id is kept as the session's `ref`."""
     # mode -> (when it asks, what its sandbox lets through)
     MODES = {"default": ("untrusted", "workspace-write"), "acceptEdits": ("on-request", "workspace-write"),
-             "plan": ("never", "read-only")}
+             "plan": ("never", "read-only"), "full": ("never", "danger-full-access")}
 
     def __init__(self, *args):
         super().__init__(*args)
@@ -105,7 +116,7 @@ class Codex(Driver):
         self.write({"method": "initialized"})
         approval, sandbox = self.MODES[self.session["mode"]]
         params = {"cwd": self.session["cwd"], "approvalPolicy": approval, "sandbox": sandbox,
-                  "developerInstructions": about()}
+                  "developerInstructions": about(self.session)}
         if self.session["ref"]:
             self.write({"id": "thread", "method": "thread/resume", "params": dict(params, threadId=self.session["ref"])})
         else:
@@ -190,12 +201,12 @@ class Pi(Driver):
     def command(self, resume):
         s = self.session
         args = [agents.binary("pi"), "--mode", "rpc", "--session-id", s["id"], "--no-approve",
-                "--extension", os.path.join(APP, "agents", "pi-approve.ts"), "--append-system-prompt", about()]
+                "--extension", os.path.join(APP, "agents", "pi-approve.ts"), "--append-system-prompt", about(s)]
         # Plan mode gets only the tools that read; the guard still stands behind it.
         return args + (["--tools", "read,grep,find,ls", "--no-mcp"] if s["mode"] == "plan" else [])
 
     def env(self):
-        return dict(agents.env(), BACKROOM_MODE=self.session["mode"])
+        return dict(super().env(), BACKROOM_MODE=self.session["mode"])
 
     def begin(self):
         self.write({"id": "guard", "type": "get_commands"})

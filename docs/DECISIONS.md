@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2027-01-01: Profiles are a mode plus machines; SSH is a config file and three wrappers
+
+- Layers: `~/backroom-master/profiles.json` (defaults, profiles), `~/.config/backroom/projects/<name>.json`, then the
+  session form. The Profile tab shows each value and where it came from. A broken or missing profile refuses a new
+  session instead of falling back.
+- Each session with machines gets `ssh`, `scp`, `sftp` first on its PATH, using `ssh -F` with only those hosts.
+  rsync and git call `ssh`, so they follow. It is not a wall: agents run as the same user and can call /usr/bin/ssh.
+- The machines are fixed when the session starts.
+- Modes added: Auto (Claude only; others ask) and Full access (nothing asks). Neither can be picked for one session
+  unless a profile or the project already says so. Full access has not been run with a real agent.
+- Codex's sandbox blocks the network outside Full access, so it asks before SSH.
+
 ## 2026-12-31: Codex and Pi run beside Claude
 
 - One small driver per agent (`drivers.py`); the service and the page see the same events from each.
