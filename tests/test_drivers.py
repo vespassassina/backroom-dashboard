@@ -1,8 +1,48 @@
+import json
+import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import unittest
 
 from tests import testlab  # noqa: F401  first: it sets the home folder and settings
 import drivers
+
+
+# Calls the guard's tool_call handler and prints, per call, whether it asked the page.
+GUARD_RUN = """
+import guard from "%s";
+let handler, asked;
+guard({registerCommand() {}, on: (_, f) => { handler = f }});
+const ctx = {cwd: process.argv[1], ui: {confirm: async () => { asked = true; return false }}};
+const out = [];
+for (const [toolName, path] of JSON.parse(process.argv[2])) {
+  asked = false;
+  await handler({toolName, input: {path}}, ctx);
+  out.push(asked);
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PiGuard(unittest.TestCase):
+    def test_only_what_stays_inside_runs_unasked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = os.path.join(tmp, "project")
+            os.mkdir(project)
+            os.symlink(tmp, os.path.join(project, "out"))
+            os.symlink(os.path.join(tmp, "nothing"), os.path.join(project, "dangling"))
+            guard = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents", "pi-approve.ts")
+            inside = [["read", "a.txt"], ["edit", "new/b.txt"], ["ls", "."]]
+            outside = [["read", "~/x"], ["edit", "../x"], ["read", "/etc/passwd"], ["read", "file:///etc/passwd"],
+                       ["read", "@/etc/passwd"], ["edit", "out/x"], ["write", "dangling"], ["bash", "a.txt"]]
+            done = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e", GUARD_RUN % guard,
+                                   project, json.dumps(inside + outside)], env=dict(os.environ, BACKROOM_MODE="acceptEdits"),
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads(done.stdout), [False] * len(inside) + [True] * len(outside))
 
 
 class Drivers(unittest.TestCase):
