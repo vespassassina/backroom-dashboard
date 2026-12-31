@@ -1,6 +1,7 @@
 # Backroom workspaces
 
-Status: spec, 2026-12-31. Steps 1 and 2 built (Claude only). Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
+Status: spec, 2026-12-31. Steps 1 and 2 built; step 3 built, not yet tried with signed-in Codex or Pi accounts.
+Sign-in is done in the Terminal, not yet by a link and code on the page. Feature ideas: [features.md](features.md). Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
 (MIT); copied code keeps its notice.
 
 ## 1. Goal

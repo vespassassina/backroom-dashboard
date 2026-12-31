@@ -55,7 +55,7 @@ page grows the matching tiles. What you do not configure is not shown.
   releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list. Archived repositories stay out of
   the way until you choose to see them. A git tag
   on the latest commit shows as its version.
-- **Sessions**: agents working on the project, each in its own git worktree. Follow them, answer their questions, send
+- **Sessions**: Claude Code, Codex or Pi working on the project, each in its own git worktree. Follow them, answer their questions, send
   the next message. They keep going while you are away.
 - **New project** from your own template (`~/backroom-master`), by cloning or by forking. **Delete** removes it from
   this box only, after listing what exists nowhere else.
@@ -222,6 +222,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 ```
 
 Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
+
+**Other agents.** Under **Agents** on the Sessions tab you can install Codex and Pi for the service's user (needs Node
+22.19 or newer and npm), then sign in to each from the Terminal. Pi has no approvals of its own: Backroom loads
+`agents/pi-approve.ts` into it and sends nothing unless that loaded. Codex and Pi sessions do not get Backroom's own
+tools yet, and their model and effort come from their own settings.
 
 ### Service buttons (optional)
 

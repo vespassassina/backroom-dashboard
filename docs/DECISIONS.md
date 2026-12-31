@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-31: Codex and Pi run beside Claude
+
+- One small driver per agent (`drivers.py`); the service and the page see the same events from each.
+- Codex: `codex app-server`. "Ask me" is its `untrusted` policy, "Accept edits" `on-request`, "Plan" a read-only
+  sandbox. Its own questions about commands and edits go to the page.
+- Pi: `pi --mode rpc` with a Backroom extension that asks before a tool runs, except reads inside the project. The
+  first message is held until Pi reports the extension loaded, because without it Pi runs everything.
+- Sign-in stays in each agent's own tool, from the Terminal page. The page only shows whether it is done.
+
 ## 2026-12-31: Sessions run in their own service
 
 - `sessiond.py` owns the agent processes; Backroom reads their events from SQLite and sends requests over a socket

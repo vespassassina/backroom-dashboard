@@ -38,6 +38,10 @@ def connect():
                "branch TEXT, mode TEXT, model TEXT, effort TEXT, state TEXT, created REAL, updated REAL)")
     db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, "
                "time REAL, type TEXT, text TEXT)")
+    have = {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}
+    for column, default in (("agent", "claude"), ("ref", "")):   # sessions.db from before there were other agents
+        if column not in have:
+            db.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
     db.execute("CREATE INDEX IF NOT EXISTS events_session ON events (session, seq)")
     return db
 
@@ -49,6 +53,11 @@ def add_event(sid, kind, text="", state=None):
         db.execute("INSERT INTO events (session, time, type, text) VALUES (?, ?, ?, ?)",
                    (sid, now, kind, actions.redact(str(text))[:MAX_TEXT]))
         db.execute("UPDATE sessions SET updated = ?, state = COALESCE(?, state) WHERE id = ?", (now, state, sid))
+
+
+def keep_ref(sid, ref):
+    with connect() as db:
+        db.execute("UPDATE sessions SET ref = ? WHERE id = ?", (str(ref), sid))
 
 
 def get(sid):

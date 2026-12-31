@@ -1,0 +1,11 @@
+[
+  {"id": "claude", "name": "Claude Code", "bin": "claude", "instructions": "CLAUDE.md", "home_var": "CLAUDE_CONFIG_DIR",
+   "install": ["sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"], "sign_in": "claude auth login",
+   "status": ["claude", "auth", "status"]},
+  {"id": "codex", "name": "Codex", "bin": "codex", "instructions": "AGENTS.md", "home_var": "CODEX_HOME",
+   "install": ["npm", "install", "-g", "--prefix", "{home}/.local", "@openai/codex"], "sign_in": "codex login --device-auth",
+   "status": ["codex", "login", "status"]},
+  {"id": "pi", "name": "Pi", "bin": "pi", "instructions": "AGENTS.md", "home_var": "PI_CODING_AGENT_DIR",
+   "install": ["npm", "install", "-g", "--prefix", "{home}/.local", "@earendil-works/pi-coding-agent"],
+   "sign_in": "pi   (then type /login)", "signed_in_file": ".pi/agent/auth.json"}
+]

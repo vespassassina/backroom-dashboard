@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -9,6 +10,7 @@ from unittest import mock
 from tests import testlab  # noqa: F401  first: it sets the home folder and settings
 import actions
 import backroom
+import drivers
 import sessiond
 import sessions
 import workspace
@@ -34,7 +36,7 @@ class Sessions(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = tmp.name
         for patch in (mock.patch.dict(os.environ, {"BACKROOM_HOME": self.home, **IDENTITY}),
-                      mock.patch.object(sessiond, "command", lambda session, resume: [sys.executable, "-c", FAKE])):
+                      mock.patch.object(drivers.Claude, "command", lambda self, resume: [sys.executable, "-c", FAKE])):
             patch.start()
             self.addCleanup(patch.stop)
         workspace.create("demo")
@@ -104,6 +106,14 @@ class Sessions(unittest.TestCase):
         workspace.delete("demo", "demo")
         self.assertFalse(os.path.exists(f"{self.home}/sessions/demo"))
         self.assertEqual(sessions.listing("demo"), [])
+
+    def test_an_older_database_gains_the_new_columns(self):
+        os.makedirs(sessions.conf(), exist_ok=True)
+        with sqlite3.connect(os.path.join(sessions.conf(), "sessions.db")) as db:
+            db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, project TEXT, title TEXT, cwd TEXT, branch TEXT, "
+                       "mode TEXT, model TEXT, effort TEXT, state TEXT, created REAL, updated REAL)")
+            db.execute("INSERT INTO sessions VALUES ('old','demo','t','/','','default','','','done',1,1)")
+        self.assertEqual((sessions.get("old")["agent"], sessions.get("old")["ref"]), ("claude", ""))
 
     def test_the_socket_carries_requests_and_refusals(self):
         server = sessiond.serve(self.runner)

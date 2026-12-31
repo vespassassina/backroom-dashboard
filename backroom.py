@@ -48,6 +48,7 @@ import github
 import permissions
 import storage
 import actions
+import agents
 import today
 import todo
 import term
@@ -1511,6 +1512,12 @@ def session_poll(sid, after):
     return {"session": session, "events": agent_sessions.events(sid, int(after or 0)), "asks": waiting(sid)}
 
 
+def install_agent(agent):
+    message = action_call(agents.install, agent)
+    audit(f"agent {agent} installed")
+    return {"message": message}
+
+
 def session_call(what, **request):
     result = action_call(agent_sessions.call, cmd=what, **request)
     audit(f"session {result['id']} {what}" + (f" in {request['project']} ({request['mode']})" if what == "start" else ""))
@@ -1762,6 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/permissions": permission_rules,
             "/api/worktrees": lambda: storage.worktrees(HOME),
             "/api/storage": lambda: storage.caches(HOME),
+            "/api/agents": lambda: {"agents": agents.status()},
             "/api/sessions": lambda: project_sessions(q["project"]),
             "/api/session": lambda: session_poll(q["id"], q.get("after")),
             "/api/chat/sessions": chat_sessions,
@@ -1806,7 +1814,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chat/send": lambda: chat_send(b["text"], b.get("id"), b.get("mode", "default"), b.get("looking", ""),
                                             b.get("model", ""), b.get("effort", "")),
             "/api/chat/stop": lambda: stop_chat(b["id"]),
+            "/api/agents/install": lambda: install_agent(b["id"]),
             "/api/session/start": lambda: session_call("start", project=b["project"], text=b["text"], mode=b.get("mode", "default"),
+                                                       agent=b.get("agent", "claude"),
                                                        model=b.get("model", ""), effort=b.get("effort", ""),
                                                        own_copy=b.get("own_copy") is not False),
             "/api/session/send": lambda: session_call("send", id=b["id"], text=b["text"]),

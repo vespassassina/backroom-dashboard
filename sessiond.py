@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The session service: runs one `claude` process per live project session and records what it does.
+"""The session service: runs one agent process per live project session and records what it does.
 
 Listens on a socket only this user can open. Run it beside Backroom (backroom-sessions.service).
 """
@@ -13,38 +13,14 @@ import time
 import uuid
 
 import actions
+import agents
 import approvals
 import chat
-import cockpit
 import config
+import drivers
 import sessions
-import workspace
 
 IDLE_S = 900   # a waiting process is closed after this; the next message resumes the conversation
-ABOUT = ("You are working on a project in a Backroom session. The user follows it on a web page, possibly a phone: "
-         "be concise, and say what you did and what is left.")
-
-
-def command(session, resume):
-    """The command line of one session's process."""
-    mode, model, effort = session["mode"], session["model"], session["effort"]
-    args = [cockpit.claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
-    args += chat.backroom_tools(mode, session["id"])
-    args += ["--model", model] if model else []
-    args += ["--effort", effort] if effort else []
-    args += ["--permission-mode", mode] if mode != "default" else []
-    shared = workspace.shared_prompt()
-    args += ["--append-system-prompt", ABOUT + (f"\n\nShared rules for every project:\n{shared}" if shared else "")]
-    return args + (["--resume", session["id"]] if resume else ["--session-id", session["id"]])
-
-
-def brief(data):
-    """One line for a tool call."""
-    for key in ("command", "file_path", "pattern", "url", "description", "prompt"):
-        if isinstance(data.get(key), str):
-            return data[key][:500]
-    return json.dumps(data)[:500]
-
 
 class Runner:
     def __init__(self, limit=4):
@@ -64,9 +40,15 @@ class Runner:
         if self.working() >= self.limit:
             raise actions.Refused(f"{self.limit} sessions are already working. Wait for one, or stop it.", 429)
 
-    def start(self, project, text, mode="default", model="", effort="", own_copy=True):
+    def start(self, project, text, mode="default", model="", effort="", own_copy=True, agent="claude"):
         if mode not in chat.MODES or model not in chat.MODELS or effort not in chat.EFFORTS:
             raise actions.Refused("Bad mode, model or effort.")
+        if agent not in drivers.DRIVERS:
+            raise actions.Refused("Backroom has no driver for that agent.")
+        if agent != "claude" and (model or effort):
+            raise actions.Refused("Model and effort are set in that agent's own settings.")
+        if agent != "claude" and not agents.binary(agent):
+            raise actions.Refused(f"{agents.entry(agent)['name']} is not installed. Install it under Agents.", 409)
         text = self.message(text)
         with self.lock:
             self.room()
@@ -74,9 +56,10 @@ class Runner:
             cwd, branch = sessions.place(project, sid, own_copy)
             now = time.time()
             with sessions.connect() as db:
-                db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO sessions (id, project, title, cwd, branch, mode, model, effort, state, created, "
+                           "updated, agent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                            (sid, project, actions.redact(text.split("\n")[0][:80]), cwd, branch, mode, model, effort,
-                            "working", now, now))
+                            "working", now, now, agent))
             self.deliver(sid, text)
         return {"id": sid}
 
@@ -103,32 +86,76 @@ class Runner:
         sessions.add_event(sid, "user", text, "working")
         run = self.live.get(sid)
         if not run or run["proc"].poll() is not None:
-            try:
-                proc = subprocess.Popen(command(session, bool(chat.find(actions.home(), sid))), cwd=session["cwd"],
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                        text=True, errors="replace",
-                                        # Longer than approvals.WAIT, or the question times out under the user.
-                                        env=dict(os.environ, MCP_TOOL_TIMEOUT="660000"))
-            except OSError as e:
-                sessions.add_event(sid, "error", f"claude did not start: {e}", "failed")
+            run = self.spawn(session)
+            if not run:
                 return
-            run = self.live[sid] = {"proc": proc, "working": True, "stopped": False, "idle": 0, "errors": []}
-            run["drain"] = threading.Thread(target=lambda: run["errors"].append(proc.stderr.read()[-800:]), daemon=True)
-            run["drain"].start()
-            threading.Thread(target=self.follow, args=(sid, run), daemon=True).start()
         run["working"] = True
         try:
-            run["proc"].stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
-            run["proc"].stdin.flush()
+            run["driver"].send(text)
         except OSError:
             pass   # it has ended: follow() reports why
+
+    def spawn(self, session):
+        sid = session["id"]
+        run = {"working": True, "stopped": False, "idle": 0, "errors": [], "pipe": threading.Lock()}
+
+        def write(message):
+            with run["pipe"]:
+                run["proc"].stdin.write(json.dumps(message) + "\n")
+                run["proc"].stdin.flush()
+
+        def emit(kind, text):
+            if kind == "ref":   # the agent's own name for the conversation, to resume it
+                sessions.keep_ref(sid, text)
+            else:
+                sessions.add_event(sid, kind, text)
+
+        def ask(tool, data):
+            return approvals.ask(os.path.join(sessions.conf(), "approvals"), sid, tool, data)
+
+        driver = run["driver"] = drivers.DRIVERS[session["agent"]](session, write, emit,
+                                                                   lambda error: self.finish(sid, run, error), ask)
+        name = driver.__class__.__name__
+        try:
+            proc = run["proc"] = subprocess.Popen(
+                driver.command(bool(chat.find(actions.home(), sid))), cwd=session["cwd"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=driver.env())
+        except OSError as e:
+            sessions.add_event(sid, "error", f"{name} did not start: {e}", "failed")
+            return None
+        self.live[sid] = run
+
+        def drain():   # read all of it, so the agent never blocks on a full pipe; keep the end
+            tail = ""
+            for line in proc.stderr:
+                tail = (tail + line)[-800:]
+            run["errors"].append(tail)
+
+        run["drain"] = threading.Thread(target=drain, daemon=True)
+        run["drain"].start()
+        threading.Thread(target=self.follow, args=(sid, run), daemon=True).start()
+        try:
+            driver.begin()
+        except OSError:
+            pass
+        return run
+
+    def finish(self, sid, run, error):
+        """The agent says its turn is over."""
+        if not run["working"]:
+            return
+        run["working"], run["idle"] = False, time.time()
+        if error:
+            sessions.add_event(sid, "error", error, "failed")
+        else:
+            sessions.add_event(sid, "done", "", "done")
 
     def follow(self, sid, run):
         """Turn the process's output into events until it ends."""
         for line in run["proc"].stdout:
             try:
-                self.record(sid, run, json.loads(line))
-            except (ValueError, KeyError, TypeError, AttributeError):
+                run["driver"].read(json.loads(line))
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
                 continue
         code = run["proc"].wait()
         run["drain"].join(5)
@@ -138,28 +165,7 @@ class Runner:
         approvals.drop(os.path.join(sessions.conf(), "approvals"), sid)
         if run["working"] and not run["stopped"]:
             run["working"] = False
-            sessions.add_event(sid, "error", "".join(run["errors"]).strip() or f"claude ended with code {code}", "failed")
-
-    def record(self, sid, run, event):
-        kind = event.get("type")
-        if kind in ("assistant", "user"):
-            content = event["message"]["content"]
-            for part in content if isinstance(content, list) else []:
-                if kind == "assistant" and part["type"] == "text" and part["text"].strip():
-                    sessions.add_event(sid, "text", part["text"])
-                elif kind == "assistant" and part["type"] == "tool_use":
-                    sessions.add_event(sid, "tool", f"{part['name']}: {brief(part.get('input') or {})}")
-                elif kind == "user" and part["type"] == "tool_result":
-                    body = part.get("content")
-                    if isinstance(body, list):
-                        body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
-                    sessions.add_event(sid, "output", str(body or "")[:2000])
-        elif kind == "result":
-            run["working"], run["idle"] = False, time.time()
-            if event.get("is_error"):
-                sessions.add_event(sid, "error", event.get("result") or event.get("subtype", "failed"), "failed")
-            else:
-                sessions.add_event(sid, "done", "", "done")
+            sessions.add_event(sid, "error", "".join(run["errors"]).strip() or f"The agent ended with code {code}", "failed")
 
     def stop(self, id):
         with self.lock:
