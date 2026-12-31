@@ -1,0 +1,121 @@
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from tests import testlab  # noqa: F401  first: it sets the home folder and settings
+import actions
+import backroom
+import sessiond
+import sessions
+import workspace
+
+IDENTITY = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+# Stands in for claude: answers each message, and waits forever on "hang".
+FAKE = """
+import json, sys, time
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"]
+    if text == "hang": time.sleep(60)
+    if text == "die": sys.exit("no such model")
+    print(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "text", "text": "got " + text}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}}))
+    print(json.dumps({"type": "result", "result": "ok"}), flush=True)
+"""
+
+
+class Sessions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        for patch in (mock.patch.dict(os.environ, {"BACKROOM_HOME": self.home, **IDENTITY}),
+                      mock.patch.object(sessiond, "command", lambda session, resume: [sys.executable, "-c", FAKE])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        workspace.create("demo")
+        self.runner = sessiond.Runner(limit=1)
+        self.addCleanup(lambda: [run["proc"].kill() for run in list(self.runner.live.values())])
+
+    def wait(self, sid, state):
+        for _ in range(200):
+            if sessions.get(sid)["state"] == state:
+                return
+            time.sleep(0.05)
+        self.fail(f"still {sessions.get(sid)['state']}: {sessions.events(sid)}")
+
+    def test_a_session_works_in_its_own_copy_and_numbers_what_happens(self):
+        sid = self.runner.start("demo", "hello")["id"]
+        self.wait(sid, "done")
+        session = sessions.get(sid)
+        self.assertEqual(session["cwd"], f"{self.home}/sessions/demo/{sid[:8]}")
+        self.assertTrue(os.path.exists(f"{session['cwd']}/AGENTS.md"))
+        self.assertEqual([e["type"] for e in sessions.events(sid)], ["user", "text", "tool", "done"])
+        last = sessions.events(sid)[-1]["seq"]
+        self.runner.send(sid, "again")
+        self.wait(sid, "done")
+        self.assertIn("got again", [e["text"] for e in sessions.events(sid, last)])
+
+    def test_backroom_reads_what_the_service_wrote(self):
+        sid = self.runner.start("demo", "hello")["id"]
+        self.wait(sid, "done")
+        self.assertEqual([s["id"] for s in backroom.project_sessions("demo")["sessions"]], [sid])
+        self.assertEqual(backroom.session_poll(sid, 0)["events"][0]["text"], "hello")
+
+    def test_stop_the_limit_and_a_failure(self):
+        sid = self.runner.start("demo", "hang")["id"]
+        with self.assertRaises(actions.Refused):
+            self.runner.send(sid, "more")
+        with self.assertRaises(actions.Refused):
+            self.runner.start("demo", "second")
+        with self.assertRaises(actions.Refused):
+            workspace.delete("demo", "demo")
+        self.runner.stop(sid)
+        self.wait(sid, "stopped")
+        bad = self.runner.start("demo", "die")["id"]
+        self.wait(bad, "failed")
+        self.assertIn("no such model", sessions.events(bad)[-1]["text"])
+
+    def test_a_restart_marks_what_was_working(self):
+        sid = self.runner.start("demo", "hang")["id"]
+        sessiond.Runner().recover()
+        self.assertEqual(sessions.get(sid)["state"], "stopped")
+
+    def test_remove_keeps_uncommitted_work(self):
+        sid = self.runner.start("demo", "hello")["id"]
+        self.wait(sid, "done")
+        cwd = sessions.get(sid)["cwd"]
+        open(f"{cwd}/draft.txt", "w").close()
+        with self.assertRaises(actions.Refused):
+            sessions.remove(sid)
+        self.assertIn("1 changed or new", " ".join(workspace.removal("demo")["only_here"]))
+        self.assertNotIn("worktrees elsewhere", " ".join(workspace.removal("demo")["only_here"]))
+        os.remove(f"{cwd}/draft.txt")
+        sessions.remove(sid)
+        self.assertFalse(os.path.exists(cwd))
+
+    def test_deleting_the_project_takes_its_sessions(self):
+        sid = self.runner.start("demo", "hello")["id"]
+        self.wait(sid, "done")
+        workspace.delete("demo", "demo")
+        self.assertFalse(os.path.exists(f"{self.home}/sessions/demo"))
+        self.assertEqual(sessions.listing("demo"), [])
+
+    def test_the_socket_carries_requests_and_refusals(self):
+        server = sessiond.serve(self.runner)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.assertEqual(os.stat(sessions.socket_path()).st_mode & 0o777, 0o600)
+        with self.assertRaises(actions.Refused):
+            sessions.call(cmd="start", project="nope", text="hi")
+        sid = sessions.call(cmd="start", project="demo", text="hi")["id"]
+        self.wait(sid, "done")
+
+
+if __name__ == "__main__":
+    unittest.main()

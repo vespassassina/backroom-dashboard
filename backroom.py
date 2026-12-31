@@ -57,6 +57,7 @@ import services
 import lab_assets
 import projects
 import workspace
+import sessions as agent_sessions   # `sessions` here is the sign-ins
 import mcp
 
 HOME = config.home()
@@ -117,7 +118,7 @@ WEB_FILES = {"app.css": "text/css; charset=utf-8", "core.js": "text/javascript; 
              "todo.js": "text/javascript; charset=utf-8",
              "projects.js": "text/javascript; charset=utf-8", "actions.js": "text/javascript; charset=utf-8",
              "pages.js": "text/javascript; charset=utf-8", "timeline.js": "text/javascript; charset=utf-8", "lab.js": "text/javascript; charset=utf-8", "chat.js": "text/javascript; charset=utf-8",
-             "term.js": "text/javascript; charset=utf-8",
+             "term.js": "text/javascript; charset=utf-8", "sessions.js": "text/javascript; charset=utf-8",
              "main.js": "text/javascript; charset=utf-8",
              "ops.js": "text/javascript; charset=utf-8"}
 
@@ -1500,6 +1501,22 @@ def delete_project(name, confirm):
     return {"message": message}
 
 
+def project_sessions(name):
+    asking = {q["sid"] for q in approvals.pending(APPROVALS)}
+    return {"sessions": [dict(s, needs=s["id"] in asking) for s in agent_sessions.listing(name)]}
+
+
+def session_poll(sid, after):
+    session = action_call(agent_sessions.get, sid)
+    return {"session": session, "events": agent_sessions.events(sid, int(after or 0)), "asks": waiting(sid)}
+
+
+def session_call(what, **request):
+    result = action_call(agent_sessions.call, cmd=what, **request)
+    audit(f"session {result['id']} {what}" + (f" in {request['project']} ({request['mode']})" if what == "start" else ""))
+    return result
+
+
 kept_machines = cache.Kept(lambda: machines.snapshot(), 30)
 kept_network = cache.Kept(lambda: network.status(HOME), 60)
 
@@ -1745,6 +1762,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/permissions": permission_rules,
             "/api/worktrees": lambda: storage.worktrees(HOME),
             "/api/storage": lambda: storage.caches(HOME),
+            "/api/sessions": lambda: project_sessions(q["project"]),
+            "/api/session": lambda: session_poll(q["id"], q.get("after")),
             "/api/chat/sessions": chat_sessions,
             "/api/chat/family": lambda: chat_family(q["id"]),
             "/api/chat/poll": lambda: chat_poll(q["id"]),
@@ -1787,6 +1806,12 @@ class Handler(BaseHTTPRequestHandler):
             "/api/chat/send": lambda: chat_send(b["text"], b.get("id"), b.get("mode", "default"), b.get("looking", ""),
                                             b.get("model", ""), b.get("effort", "")),
             "/api/chat/stop": lambda: stop_chat(b["id"]),
+            "/api/session/start": lambda: session_call("start", project=b["project"], text=b["text"], mode=b.get("mode", "default"),
+                                                       model=b.get("model", ""), effort=b.get("effort", ""),
+                                                       own_copy=b.get("own_copy") is not False),
+            "/api/session/send": lambda: session_call("send", id=b["id"], text=b["text"]),
+            "/api/session/stop": lambda: session_call("stop", id=b["id"]),
+            "/api/session/remove": lambda: {"message": action_call(agent_sessions.remove, b["id"])},
             "/api/alerts/explain": lambda: action_call(explain_alert, b.get("id"), b.get("finding")),
             "/api/term/screen": lambda: action_call(terminal_screen, b.get("seen", ""), b.get("machine", "")),
             "/api/term/keys": lambda: action_call(terminal_keys, b.get("text", ""), b.get("key", ""), bool(b.get("pasted")),

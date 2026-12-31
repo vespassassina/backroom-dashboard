@@ -226,16 +226,30 @@ def only_here(folder):
              (len(lines("log", "--oneline", "--branches", "--not", "--remotes")) if lines("for-each-ref", "refs/heads") else 0,
               "commits not pushed"),
              (len(lines("stash", "list")), "stashes"),
-             (len(lines("worktree", "list")) - 1, "worktrees elsewhere, which stop working")]
+             (sum(1 for line in lines("worktree", "list", "--porcelain") if line.startswith("worktree ")
+                  and not line[9:].startswith(os.path.join(actions.home(), "sessions", ""))) - 1,
+              "worktrees elsewhere, which stop working")]
     found = [f"{count} {what}" for count, what in risks if count]
     return found if lines("remote") else ["there is no remote: the whole history"] + found
+
+
+def session_copies(name):
+    """The folder with the worktrees of this project's sessions, "" if there is none."""
+    path = os.path.join(actions.home(), "sessions", name)
+    return path if NAME.fullmatch(name) and os.path.isdir(path) and not os.path.islink(path) else ""
 
 
 def removal(name):
     """What deleting would take away, for the question the page asks."""
     row, folders = own_folders(name)
-    return {"name": row["name"], "folders": folders,
-            "only_here": [f"{os.path.basename(f)}: {risk}" for f in folders for risk in only_here(f)]}
+    risks = [f"{os.path.basename(f)}: {risk}" for f in folders for risk in only_here(f)]
+    copies = session_copies(row["name"])
+    for copy in sorted(os.listdir(copies)) if copies else []:
+        path = os.path.join(copies, copy)
+        changed = git(path, "status", "--porcelain").stdout.splitlines()
+        if changed:
+            risks.append(f"session {copy}: {len(changed)} changed or new files not committed")
+    return {"name": row["name"], "folders": folders + ([copies] if copies else []), "only_here": risks}
 
 
 def purge(now):
@@ -258,14 +272,20 @@ def delete(name, confirm="", busy=lambda sid: False):
         raise actions.Refused("Type the project's name to delete it.")
     if any(busy(c["session"]) for c in projects.chat_ids(row["key"])):
         raise actions.Refused("An agent is working on this project. Stop it first.", 409)
+    import sessions   # here: sessions imports this file
+    if any(s["state"] == "working" for s in sessions.listing(row["name"])):
+        raise actions.Refused("A session is working on this project. Stop it first.", 409)
     now = int(time.time())
     purge(now)
     os.makedirs(trash_dir(), mode=0o700, exist_ok=True)
-    for folder in folders:
-        target = os.path.join(trash_dir(), f"{now}-{os.path.basename(folder)}")
+    copies = session_copies(row["name"])
+    for folder in folders + ([copies] if copies else []):
+        label = "sessions-" if folder == copies else ""
+        target = os.path.join(trash_dir(), f"{now}-{label}{os.path.basename(folder)}")
         while os.path.lexists(target):
             target += "_"
         shutil.move(folder, target)
+    sessions.forget(row["name"])
     info, edits = json.loads(row["info"]), json.loads(row["edits"])
     with projects.connect() as db:
         if info.get("full"):   # still on GitHub: it stays listed, to be cloned again

@@ -1,0 +1,19 @@
+[Unit]
+Description=Backroom sessions: the agents working in your projects
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+ExecStart=/usr/bin/python3 @APP@/sessiond.py
+Restart=on-failure
+# The same limits Backroom gives its own chat: no sudo, writes only in your home folder and /tmp.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=@HOME@ /tmp
+PrivateTmp=false
+# All agents together.
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target

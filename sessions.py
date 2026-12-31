@@ -1,0 +1,133 @@
+"""Project sessions: what is stored about them, their worktrees, and the way to the service that runs them.
+
+The service (sessiond.py) owns the agent processes and writes every event here; Backroom only reads, and asks the
+service over a socket. So Backroom can restart without stopping any work.
+"""
+import json
+import os
+import socket
+import sqlite3
+import time
+
+import actions
+import projects
+import workspace
+
+MAX_TEXT = 20000
+
+
+def conf():
+    return os.path.join(actions.home(), ".config/backroom")
+
+
+def socket_path():
+    return os.path.join(conf(), "sessions.sock")
+
+
+def worktrees(name):
+    """Where the sessions of one project have their own copies."""
+    return os.path.join(actions.home(), "sessions", name)
+
+
+def connect():
+    os.makedirs(conf(), mode=0o700, exist_ok=True)
+    db = sqlite3.connect(os.path.join(conf(), "sessions.db"), timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, project TEXT, title TEXT, cwd TEXT, "
+               "branch TEXT, mode TEXT, model TEXT, effort TEXT, state TEXT, created REAL, updated REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, "
+               "time REAL, type TEXT, text TEXT)")
+    db.execute("CREATE INDEX IF NOT EXISTS events_session ON events (session, seq)")
+    return db
+
+
+def add_event(sid, kind, text="", state=None):
+    """One thing that happened, numbered; the session's state changes with it."""
+    now = time.time()
+    with connect() as db:
+        db.execute("INSERT INTO events (session, time, type, text) VALUES (?, ?, ?, ?)",
+                   (sid, now, kind, actions.redact(str(text))[:MAX_TEXT]))
+        db.execute("UPDATE sessions SET updated = ?, state = COALESCE(?, state) WHERE id = ?", (now, state, sid))
+
+
+def get(sid):
+    with connect() as db:
+        row = db.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+    if not row:
+        raise actions.Refused("No such session.", 404)
+    return dict(row)
+
+
+def listing(project):
+    with connect() as db:
+        return [dict(r) for r in db.execute("SELECT * FROM sessions WHERE lower(project) = lower(?) "
+                                            "ORDER BY updated DESC LIMIT 100", (project,))]
+
+
+def events(sid, after=0):
+    """Everything since the last number the caller has, at most 500 at a time."""
+    with connect() as db:
+        return [dict(r) for r in db.execute("SELECT seq, time, type, text FROM events WHERE session = ? AND seq > ? "
+                                            "ORDER BY seq LIMIT 500", (sid, int(after)))]
+
+
+def place(name, sid, own_copy=True):
+    """(folder, branch) a new session works in: its own worktree, or the project folder itself."""
+    project = projects.get(name)
+    if project.get("unchecked"):
+        raise actions.Refused(f"This repository brings {', '.join(project['unchecked'])}. Read them, then choose Allow.", 409)
+    folder = projects.folder_of(project)
+    if not folder:
+        raise actions.Refused("This project has no folder on this box.", 409)
+    has_commit = not workspace.git(folder, "rev-parse", "--verify", "-q", "HEAD").returncode
+    if not own_copy or not has_commit:
+        return folder, ""
+    target, branch = os.path.join(worktrees(project["name"]), sid[:8]), f"session/{sid[:8]}"
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    done = workspace.git(folder, "worktree", "add", "-q", "-b", branch, target, timeout=300)
+    if done.returncode:
+        raise actions.Refused(f"git could not make the worktree: {actions.redact(done.stderr.strip()[-300:])}", 500)
+    return target, branch
+
+
+def remove(sid):
+    """Forget a session and remove its worktree. Refused while anything in it is not committed; the branch stays."""
+    session = get(sid)
+    if session["state"] == "working":
+        raise actions.Refused("The agent is working. Stop it first.", 409)
+    cwd = session["cwd"]
+    if session["branch"] and os.path.isdir(cwd):
+        done = workspace.git(cwd, "worktree", "remove", cwd, timeout=300)
+        if done.returncode:
+            if "modified or untracked" in done.stderr:
+                raise actions.Refused("The session has files that are not committed. Ask the agent to commit them, "
+                                      "or delete them, then remove it.", 409)
+            raise actions.Refused(f"git could not remove the worktree: {actions.redact(done.stderr.strip()[-300:])}", 409)
+    with connect() as db:
+        db.execute("DELETE FROM events WHERE session = ?", (sid,))
+        db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+    kept = f" Its branch {session['branch']} is kept." if session["branch"] else ""
+    return f"Session removed.{kept}"
+
+
+def forget(project):
+    """The project is being deleted: drop its sessions."""
+    with connect() as db:
+        db.execute("DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE lower(project) = lower(?))", (project,))
+        db.execute("DELETE FROM sessions WHERE lower(project) = lower(?)", (project,))
+
+
+def call(**request):
+    """Ask the session service to start, send or stop; its refusals become ours."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(360)
+            s.connect(socket_path())
+            s.sendall((json.dumps(request) + "\n").encode())
+            answer = json.loads(s.makefile().readline())
+    except (OSError, ValueError):
+        raise actions.Refused("The session service is not running: systemctl start backroom-sessions", 503)
+    if "error" in answer:
+        raise actions.Refused(answer["error"], answer.get("code", 400))
+    return answer

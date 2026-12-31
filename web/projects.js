@@ -231,6 +231,7 @@ const TABS = {
       files.length ? null : h('p', {class: 'dim'}, 'No files read yet.')];
   },
 
+  Sessions: p => sessionsTab(p),
   Chat(p) {
     const box = h('div', {}), text = h('textarea', {rows: 3, placeholder: `Ask or tell an agent about ${p.name}`, 'aria-label': 'First message'});
     const load = () => api('project/sessions?name=' + encodeURIComponent(p.name)).then(list => put(box, list.length ? list.map(c =>

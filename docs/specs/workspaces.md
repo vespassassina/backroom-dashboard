@@ -1,6 +1,6 @@
 # Backroom workspaces
 
-Status: spec, 2026-12-31. Step 1 built. Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
+Status: spec, 2026-12-31. Steps 1 and 2 built (Claude only). Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
 (MIT); copied code keeps its notice.
 
 ## 1. Goal
@@ -134,4 +134,5 @@ A native app later uses the same API and event stream.
 | 7 | Tasks and pipelines | a spec reaches production alone on a test project |
 | 8 | Installable app and push | a question is answered from the phone |
 
-Before step 2: measure memory per agent and size the container.
+Measured 2026-12-31: one driven Claude Code process peaks near 200 MB and waits near 180 MB. A 4 GB machine holds
+about ten; builds and tests come on top. The default limit is four working sessions; a fifth is refused, not yet queued.

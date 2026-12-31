@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-31: Sessions run in their own service
+
+- `sessiond.py` owns the agent processes; Backroom reads their events from SQLite and sends requests over a socket
+  only its own user can open. Restarting Backroom stops nothing.
+- Claude runs as one `claude -p` process with JSON in and out. It is closed after 15 idle minutes and resumed by id.
+- Each session gets a git worktree in `~/sessions/<project>/`. Removing it is refused while anything is not
+  committed; its branch is kept.
+
 ## 2026-12-31: Projects are made and removed from the page
 
 - A project's folder stays the checkout itself, so existing projects need no move. Session worktrees will live elsewhere.
