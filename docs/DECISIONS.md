@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31: Projects are made and removed from the page
+
+- A project's folder stays the checkout itself, so existing projects need no move. Session worktrees will live elsewhere.
+- Delete moves the folder to a trash for 14 days instead of erasing it, and always asks for the name.
+- Only direct folders of `~/projects` can be deleted, never the one Backroom runs from.
+- Someone else's repository cannot start an agent until you allow the hooks and MCP servers it brings.
+
 ## 2026-12-31: A new device is asked what it is
 
 - A new-device alert with only a private address said nothing useful. UniFi's device-type code did not help either

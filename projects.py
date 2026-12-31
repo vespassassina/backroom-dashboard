@@ -545,7 +545,10 @@ def chat_ids(key):
 
 def start(name, stage, send, busy, what="", message=""):
     """A new chat session in the project's folder: a stage button, or the first message of a conversation."""
+    import workspace
     project = get(name)
+    if project.get("unchecked"):
+        raise actions.Refused(f"This repository brings {', '.join(project['unchecked'])}. Read them, then choose Allow.", 409)
     message = text(message, 4000)
     what = text(what, 300) or "the next unfinished sprint in the plan"
     if not message and stage not in STAGES:
@@ -553,10 +556,12 @@ def start(name, stage, send, busy, what="", message=""):
     if not message and any(busy(c["session"]) for c in chat_ids(project["name"].lower())):
         raise actions.Refused("An agent is already working on this project. One writer at a time.")
     folder = folder_of(project)
+    shared = workspace.shared_prompt()
     prompt = (f"Project {project['name']}, in {folder}. "
               + (message or STAGES[stage].format(what=f'"{what}"'))
               + " Ask before pushing or changing anything outside the project."
-              + ("" if message else " When you finish, report with the backroom MCP tools if you have them."))
+              + ("" if message else " When you finish, report with the backroom MCP tools if you have them.")
+              + (f"\n\nShared rules for every project:\n{shared}" if shared else ""))
     sid = send(prompt, folder)["id"]
     title = message[:80] if message else f"{stage.capitalize()}: {what}"[:80] if stage != "work" else "Work on it"
     with connect() as db:

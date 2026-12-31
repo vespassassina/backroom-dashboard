@@ -243,6 +243,48 @@ const TABS = {
   },
 };
 
+// New from the master template, or a copy of a repository.
+function newProject() {
+  const how = h('select', {'aria-label': 'How', onchange: () => draw()},
+    [['new', 'New, from the template'], ['clone', 'Clone a repository'], ['fork', 'Fork on GitHub, then clone']]
+      .map(([v, t]) => h('option', {value: v}, t)));
+  const source = h('input', {placeholder: 'owner/name or address', 'aria-label': 'Repository', autocapitalize: 'none'});
+  const name = h('input', {'aria-label': 'Name', autocapitalize: 'none'}), about = h('input', {placeholder: 'What it is', 'aria-label': 'What it is'});
+  const publish = h('input', {type: 'checkbox'});
+  const publishRow = h('label', {}, publish, ' Also make a private GitHub repository');
+  const draw = () => {
+    source.hidden = how.value == 'new'; publishRow.hidden = how.value != 'new';
+    name.placeholder = how.value == 'new' ? 'Name' : 'Name (empty: the repository\'s)';
+  };
+  const go = h('button', {type: 'submit', class: 'btn go'}, 'Create');
+  const d = sheet('New project', h('form', {class: 'keyform', onsubmit: async e => {
+    e.preventDefault();
+    go.disabled = true; go.textContent = 'Working…';
+    try {
+      const r = await api('project/create', {how: how.value, source: source.value.trim(), name: name.value.trim(), about: about.value, publish: publish.checked});
+      d.close(); openProject(r.name); say(r.message);
+    } catch (err) {} finally { go.disabled = false; go.textContent = 'Create' }
+  }}, how, source, name, about, publishRow, h('div', {class: 'btns'}, go)));
+  draw();
+}
+
+// Shows what exists only on this box, and asks for the name before anything moves.
+async function deleteProject(p) {
+  let r;
+  try { r = await api('project/removal?name=' + encodeURIComponent(p.name)) } catch (e) { return }
+  const typed = h('input', {placeholder: r.name, 'aria-label': 'Type the project name', autocapitalize: 'none', autocomplete: 'off'});
+  const d = sheet(`Delete ${r.name}`, h('form', {class: 'keyform', onsubmit: async e => {
+    e.preventDefault();
+    try { const done = await api('project/delete', {name: r.name, confirm: typed.value.trim()}); d.close(); PROJ.open = ''; show('Projects'); say(done.message) } catch (err) {}
+  }},
+    h('p', {}, 'Removes it from this box. Nothing changes on GitHub or any other remote.'),
+    r.folders.length ? h('ul', {}, r.folders.map(f => h('li', {}, f))) : null,
+    r.only_here.length ? [h('p', {class: 'warn'}, 'Only here:'), h('ul', {}, r.only_here.map(x => h('li', {}, x)))] : null,
+    h('p', {class: 'dim'}, `The folder is kept in the trash for 14 days. Type ${r.name} to delete.`),
+    typed, h('div', {class: 'btns'}, btn('Cancel', () => d.close()), h('button', {type: 'submit', class: 'btn del'}, 'Delete'))));
+  typed.focus();
+}
+
 async function projectPage() {
   const p = await api('project?name=' + encodeURIComponent(PROJ.open));
   const body = h('div', {}), tabs = h('div', {class: 'tabs'});
@@ -284,8 +326,12 @@ async function projectPage() {
       h('div', {class: 'grow' + visClass(p)}, h('h2', {}, p.name), ownerTag(p), h('p', {class: 'dim'}, p.about || p.description || 'No description.')),
       h('div', {class: 'btns'}, btn('Work on it', e => startWork(p.name, {stage: 'work'}, e.currentTarget), 'main', 'play'),
         hideButton(p, async () => { await again() }),
+        p.local.length || !p.on_github ? btn('Delete', () => deleteProject(p), 'del') : null,
         p.url ? h('a', {class: 'btn github', href: p.url, target: '_blank', rel: 'noopener'}, icon('github'), 'Open on GitHub') : null)),
     p.note ? h('p', {class: 'warn'}, p.note) : null,
+    p.unchecked ? h('div', {class: 'card'},
+      h('p', {class: 'warn'}, `This repository brings ${p.unchecked.join(', ')}, which can run commands when an agent starts. Read them, then allow.`),
+      h('div', {class: 'btns'}, btn('Allow', async () => { try { await api('project/allow', {name: p.name}); location.reload() } catch (e) {} }))) : null,
     tabs, body];
 }
 
@@ -360,17 +406,11 @@ views.Projects = async () => {
   const tag = h('select', {'aria-label': 'Tag', onchange: e => { PROJ.tag = e.target.value; draw() }},
     ['', ...known].map(t => h('option', {value: t, selected: t == PROJ.tag}, t ? '#' + t : 'all tags')));
   const search = h('input', {placeholder: 'Filter projects', 'aria-label': 'Filter projects', class: 'grow', value: PROJ.q, oninput: e => { PROJ.q = e.target.value; draw() }});
-  const add = () => {
-    const name = h('input', {placeholder: 'Name, as on GitHub', 'aria-label': 'Name'}), about = h('input', {placeholder: 'What it is', 'aria-label': 'What it is'});
-    const d = sheet('New project', name, about, h('div', {class: 'btns'}, btn('Add', async () => {
-      try { await api('project/add', {name: name.value.trim(), about: about.value}); d.close(); openIt(name.value.trim()) } catch (e) {}
-    }, 'go')));
-  };
   const s = d.sync;
   draw();
   return [
     h('div', {class: 'row'}, h('small', {class: 'dim grow'}, !s ? 'Not synced yet.' : `Synced ${when(s.at)}, ${s.projects} projects${s.errors.length ? `, ${s.errors.length} could not be read` : ''}.`),
-      btn('Manage tags', () => manageTags(d.projects, () => show('Projects')), ''), btn('New project', add, ''), btn('Sync now', async () => { try { await api('projects/sync', {}); say('Syncing. Reload in a few minutes.') } catch (e) {} }, '', 'history')),
+      btn('Manage tags', () => manageTags(d.projects, () => show('Projects')), ''), btn('New project', newProject, ''), btn('Sync now', async () => { try { await api('projects/sync', {}); say('Syncing. Reload in a few minutes.') } catch (e) {} }, '', 'history')),
     h('div', {class: 'row ptools'}, search, pick, owner, tag, order, layouts),
     d.projects.some(p => p.on_github) ? null : h('div', {class: 'card'}, h('p', {}, 'No GitHub repositories yet. Connect GitHub to fill this page.'),
       h('div', {class: 'btns'}, btn('Connect GitHub', () => show('GitHub'), 'go'))), box];

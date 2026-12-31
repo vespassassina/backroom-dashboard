@@ -1,6 +1,6 @@
 # Backroom workspaces
 
-Status: spec, 2026-12-31. Not built. Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
+Status: spec, 2026-12-31. Step 1 built. Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
 (MIT); copied code keeps its notice.
 
 ## 1. Goal
@@ -48,20 +48,21 @@ An agent can have several **instances** (two accounts, or a local model), each w
 ## 4. Projects
 
 ```
-~/projects/<Name>/
-  repo/                 the code (a git checkout), or plain files
-  sessions/<id>/        one worktree per session
-  .backroom/            project.json, agent folders, ssh config, task files
+~/projects/<Name>/           the checkout, as today
+~/sessions/<Name>/<id>/      one worktree per session
+~/.config/backroom/...       per-project profile, agent folders, tasks
 ```
 
-Scaffold in the repository: `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `docs/` (PLAN, DECISIONS, specs), `skills/`.
-Existing projects keep their layout: `repo/` is then the project folder itself.
+Keeping the folder as the checkout means existing projects need no move.
 
-**Add:** new (optionally create the GitHub repository) · clone your own · fork or clone someone's · adopt a folder.
-Hooks, MCP entries and setup scripts from someone else's repository are listed and off until you accept them.
+Scaffold, from the master template: `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), `README.md`, `docs/` (PLAN, DECISIONS).
 
-**Delete:** removes the local folder, sessions and settings, never the remote. It first lists what exists only here
-(uncommitted files, unpushed branches, stashes, no remote); if there is anything you type the project name.
+**Add:** new (optionally with a private GitHub repository) · clone · fork then clone. A folder already in
+`~/projects` is picked up by the sync. What a repository of someone else brings that runs by itself (Claude hooks and
+settings, MCP servers) is listed, and no agent starts until you allow it.
+
+**Delete:** never the remote. It first lists what exists only here (uncommitted and ignored files, unpushed commits,
+stashes, no remote) and asks for the project's name. The folder goes to a trash for 14 days.
 
 **Project scripts** (from T3): named commands in `project.json` with a button; one can run when a worktree is made
 (install dependencies).

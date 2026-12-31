@@ -56,6 +56,7 @@ import updates
 import services
 import lab_assets
 import projects
+import workspace
 import mcp
 
 HOME = config.home()
@@ -1485,6 +1486,20 @@ def chat_send(text, sid, mode, looking="", model="", effort="", folder=None, car
     return result
 
 
+def create_project(b):
+    result = action_call(workspace.create, b.get("name", ""), b.get("how", "new"), b.get("source", ""),
+                         b.get("about", ""), b.get("publish") is True)
+    audit(f"project {result['name']} created ({b.get('how', 'new')})")
+    projects.start_sync()
+    return result
+
+
+def delete_project(name, confirm):
+    message = action_call(workspace.delete, name, confirm, chat.busy)
+    audit(f"project {name} deleted from this box")
+    return {"message": message}
+
+
 kept_machines = cache.Kept(lambda: machines.snapshot(), 30)
 kept_network = cache.Kept(lambda: network.status(HOME), 60)
 
@@ -1744,6 +1759,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/todo/plan": lambda: action_call(todo.plan, q["id"]),
             "/api/projects": projects.listing,
             "/api/project": lambda: action_call(projects.get, q["name"]),
+            "/api/project/removal": lambda: action_call(workspace.removal, q["name"]),
             "/api/project/sessions": lambda: action_call(projects.sessions, q["name"], chat.busy, [
                 (path, lambda p: given_name(p) or "Session") for path in transcripts()]),
             "/api/project/releases": lambda: action_call(projects.releases, q["name"]),
@@ -1836,6 +1852,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/project/tag/rename": lambda: action_call(projects.rename_tag, b["tag"], b["to"]),
             "/api/project/pin": lambda: action_call(projects.set_pin, b["name"], b["path"], b["on"] is True),
             "/api/project/add": lambda: action_call(projects.add, b["name"], b.get("about", "")),
+            "/api/project/create": lambda: create_project(b),
+            "/api/project/allow": lambda: action_call(workspace.accept, b["name"]),
+            "/api/project/delete": lambda: delete_project(b["name"], b.get("confirm", "")),
             "/api/today/snooze": lambda: action_call(today.snooze, b["id"], b["days"]),
             "/api/updates/check": updates.check,
             "/api/alerts/snooze": lambda: action_call(alerts.snooze, b["id"], b["days"]),

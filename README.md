@@ -55,6 +55,8 @@ page grows the matching tiles. What you do not configure is not shown.
   releases. Public and private have their own colour. Filter, sort, hide, pin favourites, grid or list. Archived repositories stay out of
   the way until you choose to see them. A git tag
   on the latest commit shows as its version.
+- **New project** from your own template (`~/backroom-master`), by cloning or by forking. **Delete** removes it from
+  this box only, after listing what exists nowhere else.
 - Your own **tags**: add them to a project, filter by them, rename or delete them in one list.
 - Spec, Design, Plan and Build buttons start an agent on the project.
 - An **MCP server** (`/mcp`) lets agents on other machines report status and tasks: Claude Code, and in principle
