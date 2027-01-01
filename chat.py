@@ -31,6 +31,11 @@ ABOUT = ("You are the chat panel inside Backroom, a web page on this box. The ba
          "preamble or recap, and give more detail when asked.")
 
 
+# "Ask me" asks before these even where settings.json allows them: an "ask" rule wins over an "allow". Only with a
+# session id, which is when there is someone to ask; without one the rule would just refuse.
+ASK_ME = ["Bash", "Edit", "Write", "NotebookEdit"]
+
+
 def backroom_tools(mode, sid=None, child=False, careful=False):
     """Arguments that hand the run Backroom's own actions, read-only in plan mode."""
     import tools   # here: tools imports backroom, which imports this file
@@ -38,7 +43,8 @@ def backroom_tools(mode, sid=None, child=False, careful=False):
     server = {"command": sys.executable,
               "args": [os.path.join(APP, "tools.py")] + (["--readonly"] if readonly else [])
               + (["--session", sid, "--mode", mode] if sid else []) + (["--child"] if child else [])}
-    return ["--mcp-config", json.dumps({"mcpServers": {"backroom": server}}),
+    asks = ["--settings", json.dumps({"permissions": {"ask": ASK_ME}})] if mode == "default" and sid and not careful else []
+    return asks + ["--mcp-config", json.dumps({"mcpServers": {"backroom": server}}),
             "--allowedTools", ",".join(f"mcp__backroom__{n}" for n in tools.names(readonly or careful, child)
                                     if n not in tools.ASK_FIRST)] + (
             ["--permission-prompt-tool", "mcp__backroom__approve"] if sid else [])

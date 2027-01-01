@@ -242,7 +242,8 @@ Set this, and the scripts, on the **Profile** tab. A task starts when you press 
 webhook, or from an open GitHub issue labelled `backroom` (looked at every 10 minutes, each issue once). A one-off
 time missed while the service was off runs late; a missed daily run is skipped. A run nobody pressed uses Haiku
 unless the task names a model. Each task has a time limit (60 minutes by default) and can send a phone alert when it
-ends. It works in the project's mode: in "Ask me" it waits for you at each step. The webhook is shown once with its
+ends. It works in the project's mode: in "Ask me" it waits for you before each shell command and file
+edit, even where your `settings.json` allows them. The webhook is shown once with its
 token, works on the home network only, and what is posted to it (8000 characters at most) is given to the agent as
 information. Restarting the session service ends the runs in progress.
 

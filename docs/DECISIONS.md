@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2027-01-01: "Ask me" asks, whatever settings.json allows
+
+- A `settings.json` that allows `Bash`, `Edit` or `Write` overrode the page's "Ask me": nothing was asked. Found by
+  the first real pipeline run.
+- In "Ask me", chats and project sessions now pass an "ask" rule for shell commands and file edits, which wins over
+  an "allow". Your `settings.json` is not changed.
+- "Accept edits" is left as it was: there `settings.json` still decides about shell commands. So are tools other than
+  these (web, MCP servers of your own).
+
 ## 2027-01-01: over the limit, a message waits
 
 - A session over the limit was refused, so the sender had to come back and try again. Now it is held (state

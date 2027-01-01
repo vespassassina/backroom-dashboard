@@ -354,7 +354,12 @@ class Backroom(unittest.TestCase):
             return r.get("isError", False), r["content"][0]["text"]
 
         listed = lambda name, **a: json.loads(call(name, **a)[1])
-        allowed = chat.backroom_tools("default", "11111111-1111-1111-1111-111111111111")
+        sid = "11111111-1111-1111-1111-111111111111"
+        # "Ask me" overrides what settings.json allows; the other modes, and a run nobody can answer, are left alone.
+        self.assertIn('"ask": ["Bash", "Edit", "Write", "NotebookEdit"]', " ".join(chat.backroom_tools("default", sid)))
+        for other in (chat.backroom_tools("acceptEdits", sid), chat.backroom_tools("default")):
+            self.assertNotIn("--settings", other)
+        allowed = chat.backroom_tools("default", sid)
         allowed = allowed[allowed.index("--allowedTools") + 1].split(",")
         for name in tools.ASK_FIRST:   # these wait for the user's yes on the page
             self.assertIn(name, tools.TOOLS)
