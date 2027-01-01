@@ -106,6 +106,26 @@ class Backroom(unittest.TestCase):
         r = c.getresponse()
         return r.status, r.read().decode(), r.headers
 
+    def test_tasks_need_a_session_and_a_hook_needs_its_own_token(self):
+        import pipeline
+        import workspace
+        if not os.path.isdir(os.path.join(workspace.projects_dir(), "hooked")):
+            workspace.create("hooked")
+        self.assertEqual(self.call("/api/task/save", {"project": "hooked"})[0], 401)
+        status, text = self.ask("/api/task/save", {"project": "hooked", "name": "h", "prompt": "p", "trigger": "webhook"})
+        self.assertEqual(status, 200, text)
+        made = json.loads(text)
+        self.assertNotIn(made["token"], self.ask("/api/tasks?project=hooked")[1])
+
+        def post(token, host="localhost:18790"):
+            return self.call(f"/api/hook/{made['id']}", {}, header="", host=host,
+                             extra={"Authorization": f"Bearer {token}"})[0]
+
+        self.assertEqual(post("wrong"), 403)
+        self.assertEqual(post(made["token"], host=b.PUBLIC), 421)
+        self.assertEqual(post(made["token"]), 503)   # accepted; no session service runs here
+        self.assertEqual(self.ask("/api/task/delete", {"id": made["id"]})[0], 200)
+
     def test_tag_routes_need_a_session_and_refuse_bad_input(self):
         self.assertEqual(self.call("/api/project/tags", {"name": "x", "tags": []})[0], 401)
         self.assertEqual(self.ask("/api/project/tags", {"name": "no-such", "tags": ["a"]})[0], 404)

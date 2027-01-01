@@ -21,6 +21,7 @@ import chat
 import checkpoints
 import config
 import drivers
+import pipeline
 import profiles
 import projects
 import sessions
@@ -31,6 +32,7 @@ SCRIPT_S = 900
 class Runner:
     def __init__(self, limit=4):
         self.limit, self.live, self.lock = limit, {}, threading.RLock()
+        self.tasks = pipeline.Pipelines(self)
 
     def recover(self):
         """Whatever was working when the service stopped is not working now."""
@@ -46,7 +48,7 @@ class Runner:
         if self.working() >= self.limit:
             raise actions.Refused(f"{self.limit} sessions are already working. Wait for one, or stop it.", 429)
 
-    def start(self, project, text, mode="", model="", effort="", own_copy=True, agent=""):
+    def start(self, project, text, mode="", model="", effort="", own_copy=True, agent="", at=""):
         """What is left empty comes from the project and the master (profiles.effective)."""
         name = projects.get(project)["name"]
         if agent == "terminal":
@@ -74,7 +76,7 @@ class Runner:
         with self.lock:
             self.room()
             sid = str(uuid.uuid4())
-            cwd, branch = sessions.place(project, sid, own_copy)
+            cwd, branch = (at, "") if at else sessions.place(project, sid, own_copy)   # at: a review's folder
             now = time.time()
             with sessions.connect() as db:
                 db.execute("INSERT INTO sessions (id, project, title, cwd, branch, mode, model, effort, state, created, "
@@ -338,6 +340,14 @@ class Runner:
                 sessions.add_event(id, "error", "Stopped.", "stopped")
         return {"id": id}
 
+    def idle(self, sid):
+        """The session's state once its turn is over, None while it is not."""
+        with self.lock:
+            if self.live.get(sid, {}).get("working"):
+                return None
+            state = sessions.get(sid)["state"]
+        return None if state == "working" else state
+
     def close_idle(self, now):
         with self.lock:
             for run in self.live.values():
@@ -348,7 +358,7 @@ class Runner:
         """One request from the socket, answered as a dict."""
         try:
             what = {"start": self.start, "send": self.send, "stop": self.stop, "undo": self.undo,
-                    "script": self.script}[request.pop("cmd")]
+                    "script": self.script, "task_run": self.tasks.run, "task_cancel": self.tasks.cancel}[request.pop("cmd")]
             return what(**request)
         except actions.Refused as e:
             return {"error": str(e), "code": e.code}
@@ -384,12 +394,17 @@ def serve(runner):
 def main():
     runner = Runner(int(config.get("sessions", "limit", 4) or 4))
     runner.recover()
+    runner.tasks.recover()
     server = serve(runner)
 
     def sweep():
         while True:
-            time.sleep(60)
+            time.sleep(30)
             runner.close_idle(time.time())
+            try:
+                runner.tasks.tick(time.time())
+            except Exception as e:   # the sweep must go on
+                print(f"tasks: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
     threading.Thread(target=sweep, daemon=True).start()
     print(f"Sessions on {sessions.socket_path()}", flush=True)

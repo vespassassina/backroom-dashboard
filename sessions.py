@@ -45,6 +45,11 @@ def connect():
     for column, default in (("agent", "claude"), ("ref", ""), ("setup", "")):   # columns that older sessions.db files lack
         if column not in have:
             db.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
+    db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project TEXT, name TEXT, prompt TEXT, agent TEXT, "
+               "model TEXT, trigger TEXT, at TEXT, minutes INTEGER, tell INTEGER, token TEXT, last REAL, seen TEXT, "
+               "created REAL)")
+    db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, task TEXT, session TEXT, stage TEXT, state TEXT, "
+               "note TEXT, started REAL, ended REAL)")
     db.execute("CREATE INDEX IF NOT EXISTS events_session ON events (session, seq)")
     return db
 
@@ -167,6 +172,8 @@ def forget(project):
             if row["agent"] == "terminal":
                 end_shell(row["id"])
             profiles.drop(row["id"])
+        db.execute("DELETE FROM runs WHERE task IN (SELECT id FROM tasks WHERE lower(project) = lower(?))", (project,))
+        db.execute("DELETE FROM tasks WHERE lower(project) = lower(?)", (project,))
         db.execute("DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE lower(project) = lower(?))", (project,))
         db.execute("DELETE FROM sessions WHERE lower(project) = lower(?)", (project,))
 

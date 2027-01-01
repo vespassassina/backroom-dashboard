@@ -226,6 +226,24 @@ Four sessions can work at once; change it with `limit` under `[sessions]` in `co
 **Undo and scripts.** A turn that changed files shows what changed and can be undone. Per project you can name
 commands (tests, install) to run from a session, and one that runs first in every new copy.
 
+**Tasks.** A task is a spec the session service carries out alone: plan, build, test, review by a second session,
+then as far as the project allows. Each stage must pass or the line stops.
+
+| Project's setting | What a passed run does | Needs |
+|---|---|---|
+| branch (default) | commits on the session's branch | |
+| pull request | pushes the branch and opens one | a GitHub remote, `gh` signed in |
+| merge | merges into the branch checked out in the project folder | a script called `test` |
+| merge and deploy | merges, runs `deploy`, runs `rollback` if that fails | scripts `test` and `deploy` |
+
+Set this, and the scripts, on the **Profile** tab. A task starts when you press Run, once at a time, daily, from a
+webhook, or from an open GitHub issue labelled `backroom` (looked at every 10 minutes, each issue once). A one-off
+time missed while the service was off runs late; a missed daily run is skipped. A run nobody pressed uses Haiku
+unless the task names a model. Each task has a time limit (60 minutes by default) and can send a phone alert when it
+ends. It works in the project's mode: in "Ask me" it waits for you at each step. The webhook is shown once with its
+token, works on the home network only, and what is posted to it (8000 characters at most) is given to the agent as
+information. Restarting the session service ends the runs in progress.
+
 **Terminal sessions.** Pick **Terminal** as the agent to get a shell in the session's own copy, with the profile's
 machines and secrets, for any tool Backroom has no driver for.
 
@@ -341,6 +359,8 @@ that user has passwordless sudo, or SSH access as root to other machines, so doe
 - Keep it on your own network. Do not publish it on the internet. The one supported way in from outside is a
   tunnel that authenticates you first (`[server] public` and `tunnel_ip`, with Cloudflare Access). The Terminal
   is refused under that public name.
+- A task that may merge or deploy does so with nobody looking. Its checks are your `test` script and an agent's
+  review; neither is proof. Text from a webhook or an issue is marked as untrusted, which an agent may still follow.
 - HTTPS only, with a self-signed certificate. Sign-ins are rate limited.
 - Hiding secrets in shown files is best effort: it removes listed key values and token-shaped strings. A secret
   pasted into a chat in another form can still show.

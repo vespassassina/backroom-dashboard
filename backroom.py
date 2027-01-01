@@ -57,6 +57,7 @@ import trends
 import updates
 import services
 import lab_assets
+import pipeline
 import projects
 import workspace
 import sessions as agent_sessions   # `sessions` here is the sign-ins
@@ -1542,6 +1543,19 @@ def session_poll(sid, after):
     return {"session": session, "events": agent_sessions.events(sid, int(after or 0)), "asks": waiting(sid)}
 
 
+def task_save(b):
+    fields = ("name", "prompt", "trigger", "at", "model", "agent", "minutes", "tell")
+    result = action_call(pipeline.save, b["project"], **{k: b[k] for k in fields if k in b})
+    audit(f"task {result['id']} saved in {str(b['project'])[:60]}")
+    return result
+
+
+def session_task(what, tid):
+    result = action_call(agent_sessions.call, cmd=what, id=tid)
+    audit(f"{what} {str(tid)[:20]}")
+    return result
+
+
 def install_agent(agent):
     message = action_call(agents.install, agent)
     audit(f"agent {agent} installed")
@@ -1692,6 +1706,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.mcp(method, host)
             if method == "POST" and url.path in ("/api/alerts", "/api/alerts/kuma"):
                 return self.alert_intake(url.path, host)
+            if method == "POST" and url.path.startswith("/api/hook/"):
+                return self.task_hook(url.path[len("/api/hook/"):], host)
             body = {}
             if method == "POST":
                 if self.headers.get("X-Backroom") != "1":
@@ -1745,6 +1761,20 @@ class Handler(BaseHTTPRequestHandler):
             raise Bad("Not allowed.", 403)
         take = alerts.from_kuma if path.endswith("/kuma") else alerts.intake
         self.reply(200, action_call(take, json.loads(raw), map_names()))
+
+    def task_hook(self, tid, host):
+        """A task's webhook, by that task's own token. LAN only."""
+        length = int(self.headers.get("Content-Length", 0))
+        if not 0 <= length <= pipeline.MAX_OUTSIDE:
+            self.close_connection = True
+            raise Bad("Request too large.", 413)
+        raw = self.rfile.read(length)
+        if (PUBLIC and host == PUBLIC) or not pipeline.allowed(tid, self.headers.get("Authorization")):
+            raise Bad("Not allowed.", 403)
+        extra = pipeline.outside("a webhook", raw.decode(errors="replace")) if raw.strip() else ""
+        result = action_call(agent_sessions.call, cmd="task_run", id=tid, extra=extra, unattended=True)
+        audit(f"task_run {tid[:20]} by webhook from {self.client_address[0]}")
+        self.reply(202, result)
 
     def login(self, user, password):
         now = time.time()
@@ -1806,6 +1836,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/sessions": lambda: project_sessions(q["project"]),
             "/api/profiles": lambda: profile_view(q["project"]),
             "/api/session": lambda: session_poll(q["id"], q.get("after")),
+            "/api/tasks": lambda: action_call(pipeline.listing, action_call(projects.get, q["project"])["name"]),
             "/api/session/diff": lambda: action_call(agent_sessions.diff, q["id"], q["seq"]),
             "/api/chat/sessions": chat_sessions,
             "/api/chat/family": lambda: chat_family(q["id"]),
@@ -1865,7 +1896,11 @@ class Handler(BaseHTTPRequestHandler):
             "/api/session/undo": lambda: session_call("undo", id=b["id"], seq=b["seq"]),
             "/api/session/script": lambda: session_call("script", id=b["id"], name=b["name"]),
             "/api/project/scripts": lambda: {"message": action_call(profiles.save_scripts,
-                action_call(projects.get, b["project"])["name"], b.get("scripts", {}), b.get("setup", ""))},
+                action_call(projects.get, b["project"])["name"], b.get("scripts", {}), b.get("setup", ""), b.get("reach", "branch"))},
+            "/api/task/save": lambda: task_save(b),
+            "/api/task/delete": lambda: action_call(pipeline.delete, b["id"]),
+            "/api/task/run": lambda: session_task("task_run", b["id"]),
+            "/api/task/cancel": lambda: session_task("task_cancel", b["id"]),
             "/api/session/remove": lambda: {"message": action_call(agent_sessions.remove, b["id"])},
             "/api/alerts/explain": lambda: action_call(explain_alert, b.get("id"), b.get("finding")),
             "/api/term/screen": lambda: action_call(terminal_screen, b.get("seen", ""), b.get("machine", "")),

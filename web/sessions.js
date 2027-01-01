@@ -20,6 +20,8 @@ async function sessionList(p, box) {
   let usual = 'claude';
   const model = pick('Model', [['', 'Default model'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]);
   const own = h('input', {type: 'checkbox', checked: true});
+  const tasks = h('div', {});
+  tasksDraw(p, tasks, sid => { SESS.open = sid; sessionView(p, box) });
   const rows = h('div', {}), catalogue = h('details', {}), agent = pick('Agent', [['', 'Project\'s agent']]);
   // A terminal is a shell in the session's copy: no model, no mode, and the text is only its name.
   const chosen = () => {
@@ -45,12 +47,67 @@ async function sessionList(p, box) {
       SESS.open = r.id; sessionView(p, box);
     } catch (err) {}
   }}, text, will, h('div', {class: 'row'}, agent, mode, model, h('label', {}, own, ' Own copy (git worktree)')),
-    h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn go'}, 'Start session'))), rows, catalogue);
+    h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn go'}, 'Start session'))), rows, tasks, catalogue);
   try {
     const list = (await api('sessions?project=' + encodeURIComponent(p.name))).sessions;
     put(rows, list.map(s => h('div', {class: 'row'},
       h('button', {class: 'link grow', onclick: () => { SESS.open = s.id; sessionView(p, box) }}, s.title), sessionState(s))));
   } catch (e) {}
+}
+
+// Tasks: what the session service does alone, stage by stage.
+async function tasksDraw(p, box, open) {
+  clearTimeout(box.timer);
+  let v;
+  try { v = await api('tasks?project=' + encodeURIComponent(p.name)) } catch (e) { return }
+  const redraw = () => tasksDraw(p, box, open);
+  const act = (path, id) => async () => { try { say((await api(path, {id})).message); redraw() } catch (e) {} };
+  put(box, h('h3', {}, 'Tasks'),
+    h('p', {class: 'dim'}, `Plan, build, test, review, then: ${v.reaches[v.reach].toLowerCase()}. Set how far under Profile.`),
+    v.tasks.map(t => {
+      const r = t.run, running = r?.state == 'running';
+      return h('div', {class: 'card'},
+        h('div', {class: 'row'}, h('b', {class: 'grow'}, t.name), h('small', {class: 'dim'}, t.trigger + (t.at ? ' ' + t.at : '')),
+          r ? pill(running ? r.stage : r.state, r.state == 'failed' ? 'warn' : 'ok') : null),
+        r?.note ? h('p', {class: r.state == 'failed' ? 'warn' : 'dim'}, r.note) : null,
+        h('div', {class: 'btns'},
+          r?.session ? btn('Open', () => open(r.session)) : null,
+          running ? btn('Stop', act('task/cancel', r.id)) : btn('Run now', act('task/run', t.id)),
+          running ? null : btn('Delete', () => confirm(`Delete the task ${t.name}?`) && act('task/delete', t.id)(), 'del')));
+    }),
+    h('div', {class: 'btns'}, btn('New task', () => taskForm(p, redraw))));
+  // Only while one runs, and only while the list is on the screen.
+  if (v.tasks.some(t => t.run?.state == 'running')) box.timer = setTimeout(() => box.isConnected && redraw(), 3000);
+}
+
+function taskForm(p, after) {
+  const pick = (label, values) => h('select', {'aria-label': label}, values.map(([value, t]) => h('option', {value}, t)));
+  const name = h('input', {placeholder: 'Name', 'aria-label': 'Name'});
+  const prompt = h('textarea', {rows: 5, placeholder: 'The spec: what to do, and when it is done', 'aria-label': 'Spec'});
+  const trigger = pick('When', [['manual', 'When I press Run'], ['once', 'Once, at a time'], ['daily', 'Every day'],
+    ['webhook', 'On a webhook'], ['issue', 'On a GitHub issue labelled backroom']]);
+  const at = h('input', {'aria-label': 'Time', hidden: true});
+  trigger.onchange = () => {
+    at.hidden = !['once', 'daily'].includes(trigger.value);
+    at.placeholder = trigger.value == 'once' ? '2027-01-31 07:30' : '07:30';
+  };
+  const model = pick('Model', [['', 'Default model'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]);
+  const minutes = h('input', {type: 'number', min: 1, max: 720, value: 60, 'aria-label': 'Time limit in minutes'});
+  const tell = h('input', {type: 'checkbox', checked: true});
+  const d = sheet('New task', h('form', {class: 'keyform', onsubmit: async e => {
+    e.preventDefault();
+    try {
+      const r = await api('task/save', {project: p.name, name: name.value, prompt: prompt.value, trigger: trigger.value,
+        at: at.value, model: model.value, minutes: Number(minutes.value), tell: tell.checked});
+      d.close(); after(); say(r.message);
+      if (r.token) sheet('Webhook of this task', h('div', {}, h('p', {}, 'Shown once. Home network only. What you send is given to the agent as information.'),
+        h('pre', {style: 'white-space:pre-wrap;word-break:break-all'},
+          `curl -X POST -H "Authorization: Bearer ${r.token}" --data "text" ${location.origin}/api/hook/${r.id}`)));
+    } catch (x) {}
+  }}, name, prompt, trigger, at, h('p', {class: 'dim'}, 'Without a model, a run nobody pressed uses Haiku.'), model,
+    h('label', {}, 'Time limit, minutes ', minutes), h('label', {}, tell, ' Tell my phone when it ends'),
+    h('p', {class: 'dim'}, 'It works in the project\'s mode. In Ask me it waits for you to allow each step.'),
+    h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn go'}, 'Save'))));
 }
 
 // The catalogue: which agents are installed and signed in. Fills the start form's choice with the installed ones.
@@ -198,10 +255,14 @@ function scriptsForm(p, v, after) {
   const parse = () => Object.fromEntries(text.value.split('\n').map(l => l.trim()).filter(Boolean)
     .map(l => { const i = l.indexOf('='); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()] }));
   const first = h('input', {placeholder: 'Name of the script a new copy runs first (optional)', 'aria-label': 'Setup script', value: v.setup});
+  const reach = h('select', {'aria-label': 'How far a task may go'}, [['branch', 'Tasks stop at a committed branch'],
+    ['pr', 'Tasks open a pull request'], ['merge', 'Tasks merge (needs a test script)'],
+    ['deploy', 'Tasks merge and deploy (needs test and deploy scripts)']].map(([value, t]) => h('option', {value}, t)));
+  reach.value = v.reach;
   return h('form', {class: 'keyform', onsubmit: async e => {
     e.preventDefault();
-    try { say((await api('project/scripts', {project: p.name, scripts: parse(), setup: first.value.trim()})).message); after() } catch (x) {}
-  }}, h('h3', {}, 'Scripts'), h('p', {class: 'dim'}, 'Commands for this project, run from a session in its folder.'), text, first,
+    try { say((await api('project/scripts', {project: p.name, scripts: parse(), setup: first.value.trim(), reach: reach.value})).message); after() } catch (x) {}
+  }}, h('h3', {}, 'Scripts'), h('p', {class: 'dim'}, 'Commands for this project, run from a session in its folder. Tasks use test, deploy and rollback.'), text, first, reach,
     h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn'}, 'Save scripts')));
 }
 

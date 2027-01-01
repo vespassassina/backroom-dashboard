@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2027-01-01: Tasks run inside the session service, as ordinary sessions, and stop at a branch unless told
+
+- A run is plan and build in one session, then the `test` script, then a review by a second session that must end
+  with PASS, then as far as the project's setting: branch (default), pull request, merge, deploy. Every stage is on
+  the session's page, and no second way of running an agent exists.
+- Backroom commits, pushes, merges and deploys, not the agent. Merge and deploy are refused without a `test` script,
+  since nothing else could fail the line. A change holding a profile secret's value goes no further than the branch.
+- Merge is into whatever branch the project folder has checked out, refused if tracked files there are changed.
+- Unattended runs (time, webhook, issue) use Haiku unless the task names a model.
+- A failed daily run is not retried; a restart of the service fails the runs in progress rather than resuming them.
+- Not built: a queue beyond waiting for a free slot, token or cost limits, agent-written review checks per project.
+- A deploy script that restarts the session service kills its own run: restart it detached and later.
+- Tested with a stand-in agent only. No run with a real agent, pull request or GitHub issue has been tried.
+
 ## 2027-01-01: Checkpoints are private git refs, and scripts live outside the repository
 
 - Each turn is snapshotted before and after with a throwaway index into `refs/backroom/<session>`, so the branch, HEAD
