@@ -95,6 +95,7 @@ page grows the matching tiles. What you do not configure is not shown.
   press **Explain this** to gather the logs behind it into a chat. Nothing goes to a model before you press it.
 - **What changed**: a timeline you scroll back through, to see what happened around a problem.
 - **Trends**: warns when a disk is filling up, a temperature is high or memory stays full.
+- **On the phone**: add it to the home screen; a push tells you when an agent asks something, and opens that session.
 - Messages by phone push, email, Telegram, browser notification, ntfy, Discord, Slack or a webhook.
 - Runs, history, recent actions and logs.
 
@@ -259,6 +260,20 @@ project turns it on.
 22.19 or newer and npm), then sign in to each from the Terminal. Pi has no approvals of its own: Backroom loads
 `agents/pi-approve.ts` into it and sends nothing unless that loaded. Codex and Pi sessions do not get Backroom's own
 tools yet, and their model and effort come from their own settings.
+
+### On the phone: install and push (optional)
+
+Push needs https with a certificate the phone trusts. The self-signed one from `init` is not enough: use your own
+certificate authority installed on the phone, or a tunnel with a real certificate (see Security). It also needs the
+`openssl` command on the server.
+
+1. Open Backroom on the phone under that name. On an iPhone: Share, **Add to Home Screen**, and open it from there
+   (iOS 16.4 or newer).
+2. Sign in, then Settings, Messaging, **This app**, **Allow on this device**. **Send a test** checks it.
+
+A question from an agent then arrives as a notification; tapping it opens the session. Tasks with the alert ticked
+send their result the same way. The push itself is empty: the device asks your Backroom for the text, so nothing
+passes through Apple's or Google's push service but the wake-up (they see your Backroom's address as the sender).
 
 ### Service buttons (optional)
 

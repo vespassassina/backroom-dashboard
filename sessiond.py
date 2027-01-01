@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from urllib.parse import quote
 import time
 import uuid
 
@@ -263,7 +264,8 @@ class Runner:
         run["hide"] = hide
 
         def ask(tool, data):
-            return approvals.ask(os.path.join(sessions.conf(), "approvals"), sid, tool, data)
+            return approvals.ask(os.path.join(sessions.conf(), "approvals"), sid, tool, data, who=session["project"],
+                                 link=f"/?session={sid}&project={quote(session['project'])}")
 
         driver = run["driver"] = drivers.DRIVERS[session["agent"]](session, write, emit,
                                                                    lambda error: self.finish(sid, run, error and hide(error)), ask)

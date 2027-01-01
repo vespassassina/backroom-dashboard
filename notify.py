@@ -9,6 +9,7 @@ BACKROOM_NOTIFY_FAKE=FILE writes messages to that file instead of sending them (
 import config
 import json
 import os
+import push
 import smtplib
 import ssl
 import sys
@@ -19,9 +20,9 @@ import urllib.request
 from email.message import EmailMessage
 
 CHANNELS = {"email": "Email", "telegram": "Telegram", "phone": "Phone push", "browser": "Browser",
-            "ntfy": "ntfy", "discord": "Discord", "slack": "Slack", "webhook": "Webhook"}
+            "push": "This app", "ntfy": "ntfy", "discord": "Discord", "slack": "Slack", "webhook": "Webhook"}
 # Longer text is cut, or attached as a file on Telegram.
-SHORT = {"telegram": 3800, "phone": 900, "browser": 300, "ntfy": 3800, "discord": 1900, "slack": 3800}
+SHORT = {"telegram": 3800, "phone": 900, "push": 300, "browser": 300, "ntfy": 3800, "discord": 1900, "slack": 3800}
 # Channels that are one secret address: the file that holds it, and where it comes from.
 URLS = {"ntfy": (".ntfy_url", "A topic address, for example https://ntfy.sh/ and a long name nobody can guess. "
                               "Subscribe to the same topic in the ntfy app."),
@@ -66,6 +67,8 @@ def status():
     ready = {"email": len(mail) > 1 and all(mail[:2]), "phone": bool(HA and PHONE and secret(".ha_token")[0]),
              "telegram": bool(secret(".telegram_bot")[0] and chat)}
     to = {"email": mail[0] if ready["email"] else "", "phone": PHONE, "telegram": chat["name"] if chat else ""}
+    count = len(push.devices())
+    ready["push"], to["push"] = count > 0, f"{count} device{'s' if count > 1 else ''} that allowed it"
     ready["browser"], to["browser"] = True, "browsers that allowed it, while Backroom is open in them"
     for c, (name, _) in URLS.items():
         url = secret(name)[0]
@@ -198,6 +201,11 @@ def send_one(channel, title, body):
         fetch("Home Assistant", f"{HA}/api/services/notify/{PHONE}",
               json.dumps({"title": title, "message": body[-SHORT["phone"]:]}).encode(),
               {"Authorization": f"Bearer {secret('.ha_token')[0]}", "Content-Type": "application/json"})
+    elif channel == "push":
+        try:
+            push.send(title, body)
+        except push.PushError as e:
+            raise SendError(str(e)) from None
     elif channel == "browser":
         keep_for_browser(title, body)
     elif channel in URLS:

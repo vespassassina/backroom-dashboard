@@ -169,6 +169,15 @@ class Backroom(unittest.TestCase):
         self.assertNotIn("s3cret", str(refused.exception))
         self.assertEqual(self.ask("/api/mcpserver/remove", {"name": "nope"})[0], 404)
 
+    def test_the_page_installs_and_push_needs_a_login(self):
+        self.assertIn("/manifest.webmanifest", self.call("/")[1])
+        manifest = self.call("/manifest.webmanifest")
+        self.assertEqual((manifest[0], '"standalone"' in manifest[1]), (200, True))
+        self.assertIn("notificationclick", self.call("/sw.js")[1])
+        for path in ("/api/push", "/api/push/news"):
+            self.assertEqual(self.call(path)[0], 401, path)
+        self.assertEqual(self.call("/api/push/subscribe", {"endpoint": "https://push.example.net/a"})[0], 401)
+
     def test_look_is_public_to_read_and_private_to_change(self):
         status, text, _ = self.call("/api/look")
         self.assertEqual((status, json.loads(text)), (200, {"title": "", "scheme": "forest", "icon": "door", "custom": {}, "paint": {}, "own": 0}))

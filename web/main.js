@@ -148,6 +148,19 @@ function start() {
   chatPanel(); startBadge();
   last = null; clearInterval(watcher); watcher = setInterval(() => sync().catch(() => {}), 3000); sync();
 }
+// A notification names the session that asks: /?session=<id>&project=<name>
+const linked = new URLSearchParams(location.search);
+if (linked.get('session') && linked.get('project')) {
+  Object.assign(PROJ, {open: linked.get('project'), tab: 'Sessions'});
+  Object.assign(SESS, {open: linked.get('session'), project: linked.get('project')});
+  sessionStorage.view = view = 'Projects';
+  history.replaceState(null, '', '/');
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(e => console.warn('No push here:', e));
+  // A tap on a notification while Backroom is open. The browser asks first if an edit is unsaved.
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.open) location.assign(e.data.open) });
+}
 api('look').then(applyLook).catch(() => {}).then(() => api('me')).then(start).catch(() => {});
 
 // Messages sent to "Browser", shown while this tab is open. Phone browsers may not allow it.

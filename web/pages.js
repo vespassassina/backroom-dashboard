@@ -857,9 +857,29 @@ views.Messaging = async () => {
     if (Notification.permission == 'denied') return h('p', {class: 'dim'}, 'This browser blocks them. Change that in its site settings.');
     return h('div', {class: 'btns'}, btn('Allow in this browser', async () => { await Notification.requestPermission(); watchInbox(); await again() }, 'go'));
   };
+  // Push to this device, also while Backroom is closed.
+  const app = () => {
+    const box = h('div', {}, h('p', {class: 'dim'}, 'Looking…'));
+    (async () => {
+      if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window))
+        return put(box, h('p', {class: 'dim'}, 'This browser cannot take push here. It needs https with a trusted certificate. On an iPhone, first add Backroom to the Home Screen (Share, Add to Home Screen) and open it from there.'));
+      const worker = await navigator.serviceWorker.ready, mine = await worker.pushManager.getSubscription();
+      if (mine) return put(box, h('p', {class: 'dim'}, 'This device takes push: questions from agents and the results of tasks.'),
+        h('div', {class: 'btns'}, btn('Stop on this device', async () => {
+          await api('push/unsubscribe', {endpoint: mine.endpoint}); await mine.unsubscribe(); await again() })));
+      put(box, h('div', {class: 'btns'}, btn('Allow on this device', async () => {
+        if (await Notification.requestPermission() != 'granted') return say('This browser blocks notifications. Change that in its site settings.');
+        const {key} = await api('push');
+        const bytes = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+        const sub = await worker.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: bytes});
+        await api('push/subscribe', {endpoint: sub.endpoint, origin: location.origin}); await again();
+      }, 'go')));
+    })().catch(e => put(box, h('p', {class: 'bad'}, 'Push did not work here. ' + e.message)));
+    return box;
+  };
   put(root, cardHead('Messaging'), h('p', {class: 'dim'}, 'Scheduled actions can send their result here. Open an action, tick where to send it, then Run on a schedule.'),
     d.channels.map(c => h('div', {class: 'card'}, cardHead(c.name, h('span', {class: c.ready ? 'pill ok' : 'pill'}, c.ready ? 'Ready' : 'Not set up'), c.ready ? test(c) : null),
       c.ready ? h('p', {}, `Sends to ${c.to}.`) : null,
-      c.id == 'telegram' ? telegram() : c.id == 'browser' ? browser() : c.key ? address(c) : null)));
+      c.id == 'telegram' ? telegram() : c.id == 'push' ? app() : c.id == 'browser' ? browser() : c.key ? address(c) : null)));
   return [root];
 };

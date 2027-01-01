@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2027-01-01: Push is Web Push with nothing in it
+
+- The page installs (manifest, service worker, icons). No native app, no offline cache.
+- A push has no payload. The service worker fetches the text from Backroom. Encrypting a payload needs AES-GCM,
+  which neither the standard library nor the `openssl` command offers; signing the sender's token needs only `openssl`.
+  So no new Python package, and no question or result passes through a push service.
+- The text names the project and the tool, never the command: it shows on a locked screen.
+- If the device cannot reach Backroom or is signed out, it shows a general "something is waiting".
+- "This app" is a channel like the others, so actions can send to it too.
+- Push needs a trusted certificate, so it does not work on the self-signed LAN address.
+- The home-screen icon is always the default door, not the icon chosen under Appearance.
+- Not built: QR pairing (spec §9).
+- Tested against a fake push service only. No real phone or browser has subscribed yet.
+
 ## 2027-01-01: Tasks run inside the session service, as ordinary sessions, and stop at a branch unless told
 
 - A run is plan and build in one session, then the `test` script, then a review by a second session that must end

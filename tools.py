@@ -291,7 +291,7 @@ APPROVE = {"name": "approve", "description": "Asks the user on the page whether 
 
 
 def approve(sid, tool_name, input, **_):
-    if approvals.ask(b.APPROVALS, sid, tool_name, input):
+    if approvals.ask(b.APPROVALS, sid, tool_name, input, link=f"/?chat={sid}"):
         return {"behavior": "allow", "updatedInput": input}
     return {"behavior": "deny", "message": "The user did not allow this."}
 

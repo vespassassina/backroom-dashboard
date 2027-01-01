@@ -2,7 +2,7 @@
 
 Status: spec, 2026-12-31. Steps 1 and 2 built; step 3 built, not yet tried with signed-in Codex or Pi accounts;
 step 4 built. Step 6 built. Step 7 built (2027-01-01), tried with a stand-in agent only; of its limits only time
-and the session limit exist. Of step 5, terminal sessions are built; Antigravity, Hermes and OpenCode have no driver.
+and the session limit exist. Step 8 built (2027-01-01), not yet tried on a phone; QR pairing is not. Of step 5, terminal sessions are built; Antigravity, Hermes and OpenCode have no driver.
 Sign-in is done in the Terminal, not yet by a link and code on the page. Feature ideas: [features.md](features.md). Ideas and snippets come from [T3 Code](https://github.com/pingdotgg/t3code)
 (MIT); copied code keeps its notice.
 

@@ -43,6 +43,7 @@ import machines
 import network
 import netmap
 import notify
+import push
 import jobs
 import github
 import permissions
@@ -122,6 +123,7 @@ WEB_FILES = {"app.css": "text/css; charset=utf-8", "core.js": "text/javascript; 
              "projects.js": "text/javascript; charset=utf-8", "actions.js": "text/javascript; charset=utf-8",
              "pages.js": "text/javascript; charset=utf-8", "timeline.js": "text/javascript; charset=utf-8", "lab.js": "text/javascript; charset=utf-8", "chat.js": "text/javascript; charset=utf-8",
              "term.js": "text/javascript; charset=utf-8", "sessions.js": "text/javascript; charset=utf-8",
+             "icon-180.png": "image/png", "icon-192.png": "image/png", "icon-512.png": "image/png",
              "main.js": "text/javascript; charset=utf-8",
              "ops.js": "text/javascript; charset=utf-8"}
 
@@ -1027,6 +1029,23 @@ def save_look(title, scheme, icon="door", custom=None, paint=None):
     return look()
 
 
+def manifest():
+    """What a phone needs to put Backroom on its home screen."""
+    name = look()["title"] or "Backroom"
+    return {"name": name, "short_name": name[:12], "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#a4552f", "theme_color": "#a4552f",
+            "icons": [{"src": f"/static/icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png"} for n in (192, 512)]}
+
+
+def push_change(what, *args):
+    try:
+        what(*args)
+    except push.PushError as e:
+        raise Bad(str(e))
+    audit(f"push {what.__name__}")
+    return {"devices": len(push.devices())}
+
+
 def favicon(icon, colours=""):
     """The icon in three colours, "rrggbb-rrggbb-rrggbb": background, fill and outline. Your own picture
     takes only the background, and only when one is given."""
@@ -1685,6 +1704,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise Bad("Not found.", 404)
                 with open(os.path.join(WEB, name), "rb") as f:
                     return self.reply(200, f.read(), WEB_FILES[name])
+            # The service worker must come from the top, or it could not open pages there.
+            if method == "GET" and url.path == "/sw.js":
+                with open(os.path.join(WEB, "sw.js"), "rb") as f:
+                    return self.reply(200, f.read(), "text/javascript; charset=utf-8")
+            if method == "GET" and url.path == "/manifest.webmanifest":
+                return self.reply(200, manifest(), "application/manifest+json")
             if method == "GET" and url.path == "/favicon.svg":
                 query, saved = dict(parse_qsl(url.query)), look()
                 picked = saved["paint"].get("icon", {})
@@ -1828,6 +1853,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/machines/list": machines.listing,
             "/api/notify": notify.status,
             "/api/notify/inbox": notify.inbox,
+            "/api/push": lambda: {"key": push.public_key(), "devices": len(push.devices())},
+            "/api/push/news": push.news,
             "/api/notify/chats": lambda: {"chats": send_call(notify.telegram_chats)},
             "/api/permissions": permission_rules,
             "/api/worktrees": lambda: storage.worktrees(HOME),
@@ -1908,6 +1935,8 @@ class Handler(BaseHTTPRequestHandler):
                                               b.get("machine", "")),
             "/api/term/resize": lambda: action_call(terminal_resize, b["cols"], b["rows"], b.get("machine", "")),
             "/api/chat/answer": lambda: answer_ask(b["id"], b["ask"], b["allow"]),
+            "/api/push/subscribe": lambda: push_change(push.subscribe, b.get("endpoint"), b.get("origin")),
+            "/api/push/unsubscribe": lambda: push_change(push.unsubscribe, b.get("endpoint")),
             "/api/service": lambda: control_service(b["name"], b["action"]),
             "/api/jobs/save": lambda: save_job(b["job"], b.get("line"), b["version"]),
             "/api/jobs/delete": lambda: delete_job(b["line"], b["version"]),

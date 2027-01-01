@@ -210,7 +210,7 @@ class Pipelines:
         self.update(rid, state=state, note=note, ended=time.time())
         self.cancels.pop(rid, None)
         if task["tell"]:
-            wrong = notify.send(["phone"], f"{task['project']}: {task['name']} {state}", note).get("phone")
+            wrong = notify.send(["phone", "push"], f"{task['project']}: {task['name']} {state}", note).get("phone")
             if wrong:
                 print(f"task {task['id']}: the phone was not told: {wrong}", flush=True)
 
