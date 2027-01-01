@@ -224,7 +224,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
 
 **Profiles.** On a project's **Profile** tab, make a profile: a mode and the SSH machines it may use, each with what it
-is for and, if you like, its own key file. The project picks one with a click. A new session then has `ssh`, `scp`,
+is for and, if you like, its own key file. A profile can also hand the agent **secrets** (`NAME=~/path/to/file`, read
+when the session starts, only the path is stored) and **MCP servers** defined in `~/backroom-master/mcp.json` (Claude
+Code's `mcpServers` form; `${NAME}` takes a secret's value; Claude sessions only). The project picks one with a click. A new session then has `ssh`, `scp`,
 `rsync` and git-over-SSH set to know those machines by name. This keeps projects apart and stops mistakes; it is not a
 wall, since agents run as the same user. **Full access** mode means nothing asks: it works only where a profile or the
 project turns it on.

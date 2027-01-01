@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2027-01-01: Profile secrets are files read into the environment; MCP servers are picked by name
+
+- A profile stores the variable name and the file path, never the value. The file is read when the agent process
+  starts; a missing or empty file refuses the session. Names such as PATH, HOME, LD_* and BACKROOM_* are refused.
+- Values of six characters or more are replaced with `[secret]` in the session's events. A value cut in two by the
+  output limit, printed encoded, or shown in an approval question is not caught. The agent itself can read it.
+- MCP servers live in `~/backroom-master/mcp.json`. Claude gets the profile's ones with a second `--mcp-config`;
+  they add to the user's own servers, they do not replace them. `${NAME}` in a server's settings is filled from a
+  secret (checked with the real CLI), so tokens need not be written in mcp.json or appear on the command line.
+- Server settings are fixed at session start. The page gets server names only.
+- Codex and Pi get the secrets but not the MCP servers yet; the session says so. Neither has been tried with them.
+
 ## 2027-01-01: Profiles are a mode plus machines; SSH is a config file and three wrappers
 
 - Layers: `~/backroom-master/profiles.json` (defaults, profiles), `~/.config/backroom/projects/<name>.json`, then the

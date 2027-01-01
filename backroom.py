@@ -1515,9 +1515,13 @@ def profile_view(name):
     shared = action_call(profiles.master)
     view = {"profiles": shared["profiles"], "defaults": shared["defaults"], "modes": profiles.MODES,
             "project": action_call(profiles.read, profiles.project_path(name)),
-            "machines": [{"id": m["id"], "name": m["name"]} for m in machines.shells()], "effective": None, "problem": ""}
+            "machines": [{"id": m["id"], "name": m["name"]} for m in machines.shells()], "mcp": [], "effective": None,
+            "problem": ""}
     try:
-        view["effective"] = profiles.effective(name)
+        view["mcp"] = sorted(profiles.mcp_servers())
+        effective = profiles.effective(name)
+        # A server's settings may carry a token: the page gets the names only.
+        view["effective"] = dict(effective, mcp=sorted(effective["mcp"]))
     except actions.Refused as e:
         view["problem"] = str(e)
     return view
@@ -1846,7 +1850,8 @@ class Handler(BaseHTTPRequestHandler):
                                                        agent=b.get("agent", ""),
                                                        model=b.get("model", ""), effort=b.get("effort", ""),
                                                        own_copy=b.get("own_copy") is not False),
-            "/api/profile/save": lambda: profile_call(profiles.save_profile, b["name"], b.get("mode", ""), b.get("machines", {})),
+            "/api/profile/save": lambda: profile_call(profiles.save_profile, b["name"], b.get("mode", ""), b.get("machines", {}),
+                b.get("secrets", {}), b.get("mcp", [])),
             "/api/profile/delete": lambda: profile_call(profiles.delete_profile, b["name"]),
             "/api/project/profile": lambda: profile_call(profiles.save_project, action_call(projects.get, b["project"])["name"],
                 b.get("profile", ""), agent=b.get("agent", ""), mode=b.get("mode", ""), model=b.get("model", ""),

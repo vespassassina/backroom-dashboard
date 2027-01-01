@@ -83,6 +83,42 @@ class Profiles(unittest.TestCase):
         backroom.profile_call(profiles.delete_profile, "build")
         self.assertIn("is gone", backroom.profile_view("demo")["problem"])
 
+    def test_secrets_and_mcp_reach_the_agent_and_stay_off_the_page(self):
+        value = "hunter2-very-secret"
+        with open(os.path.join(self.home, "key"), "w") as f:
+            f.write(value + "\n")
+        profiles.write(profiles.mcp_path(), {"mcpServers": {"docs": {"type": "http", "url": "http://x/mcp"}}})
+        profiles.save_profile("build", "", {}, {"DOCS_KEY": "~/key"}, ["docs"])
+        profiles.save_project("demo", "build")
+        runner = sessiond.Runner()
+        with mock.patch.object(runner, "deliver"):
+            sid = runner.start("demo", "hi")["id"]
+        session = sessiond.sessions.get(sid)
+        self.assertNotIn(value, session["setup"])
+        driver = drivers.Claude(session, None, None, None, None)
+        self.assertEqual(driver.env()["DOCS_KEY"], value)
+        self.assertEqual(driver.secrets, [value])
+        args = driver.command(False)
+        self.assertIn('{"mcpServers": {"docs": {"type": "http", "url": "http://x/mcp"}}}', args)
+        self.assertNotIn(value, " ".join(args))
+        self.assertIn("DOCS_KEY", drivers.about(session))
+        view = backroom.profile_view("demo")
+        self.assertEqual(view["effective"]["mcp"], ["docs"])
+        self.assertNotIn(value, json.dumps(view))
+
+    def test_a_bad_secret_or_server_is_refused(self):
+        with open(os.path.join(self.home, "key"), "w") as f:
+            f.write("value-123\n")
+        for secrets, mcp in (({"PATH": "~/key"}, []), ({"LD_PRELOAD": "~/key"}, []), ({"lower": "~/key"}, []),
+                             ({"A": "key"}, []), ({"A": "~/missing"}, []), ({}, ["nope"])):
+            with self.assertRaises(actions.Refused):
+                profiles.save_profile("x", "", {}, secrets, mcp)
+        profiles.save_profile("x", "", {}, {"A": "~/key"})
+        profiles.save_project("demo", "x")
+        os.remove(os.path.join(self.home, "key"))
+        with self.assertRaises(actions.Refused):   # a file that went away stops the session
+            profiles.effective("demo")
+
     def test_full_access_only_where_it_was_turned_on(self):
         runner = sessiond.Runner()
         with mock.patch.object(runner, "deliver"):

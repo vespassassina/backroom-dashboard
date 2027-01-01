@@ -2,8 +2,10 @@
 
 Three layers, later wins: the master (~/backroom-master/profiles.json: defaults and named profiles), the project
 (~/.config/backroom/projects/<name>.json: the profile it uses and its own settings) and what is chosen for one session.
-A profile is a mode plus machines. The session gets ssh, scp and sftp commands that use a config file holding only
-those machines. That keeps sessions apart and stops mistakes; it is not a wall: agents run as the same user.
+A profile is a mode, machines, secrets and MCP servers. The session gets ssh, scp and sftp commands that use a config
+file holding only those machines. Secrets are environment variables read from files when the agent starts; only their
+names and paths are stored. MCP servers are picked by name from ~/backroom-master/mcp.json. All this keeps sessions
+apart and stops mistakes; it is not a wall: agents run as the same user.
 """
 import json
 import os
@@ -23,6 +25,10 @@ SETTINGS = {"agent": "claude", "mode": "default", "model": "", "effort": ""}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
 KEY = re.compile(r"[\w./~-]{1,200}")   # it goes into an ssh config line
 COMMANDS = ("ssh", "scp", "sftp")
+VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+# These change how programs run rather than carry a secret.
+TAKEN = re.compile(r"PATH|HOME|SHELL|USER|(LD|BACKROOM)_.*")
+MAX_SECRET = 8192
 
 
 def master_path():
@@ -66,6 +72,40 @@ def reachable():
     return {m["id"]: m for m in machines.entries() if m["id"] in shell}
 
 
+def mcp_path():
+    return os.path.join(workspace.master(), "mcp.json")
+
+
+def mcp_servers():
+    """The servers a profile can pick, as Claude Code writes them: {"mcpServers": {name: {...}}}."""
+    servers = read(mcp_path()).get("mcpServers") or {}
+    if not isinstance(servers, dict) or not all(isinstance(v, dict) for v in servers.values()):
+        raise actions.Refused(f"{mcp_path()}: mcpServers must map a name to its settings.", 500)
+    return servers
+
+
+def secret(name, path):
+    """The value of one secret file. The errors never show what is in it."""
+    if not isinstance(name, str) or not VARIABLE.fullmatch(name) or TAKEN.fullmatch(name):
+        raise actions.Refused(f"{str(name)[:60]} cannot be a secret's name: use capitals, digits and _, and not a "
+                              "system variable such as PATH.")
+    full = os.path.join(actions.home(), path[2:]) if str(path).startswith("~/") else str(path)
+    if not os.path.isabs(full):
+        raise actions.Refused(f"Give {name} as a full file path, or one starting with ~/.")
+    try:
+        with open(full) as f:
+            value = f.read(MAX_SECRET + 1).strip()
+    except (OSError, ValueError) as e:
+        raise actions.Refused(f"The file for {name}, {path}, cannot be read ({type(e).__name__}).", 409)
+    if not value or len(value) > MAX_SECRET or "\0" in value:
+        raise actions.Refused(f"The file for {name}, {path}, is empty or not a single secret.", 409)
+    return value
+
+
+def secret_values(paths):
+    return {name: secret(name, path) for name, path in paths.items()}
+
+
 def check_settings(values):
     """The settings that are set, or Refused."""
     allowed = {"agent": None, "mode": MODES, "model": chat.MODELS, "effort": chat.EFFORTS}
@@ -79,8 +119,9 @@ def check_settings(values):
     return out
 
 
-def save_profile(name, mode="", uses=None):
-    """One named profile in the master. uses: {machine id: {"use": what it is for, "key": key file}}."""
+def save_profile(name, mode="", uses=None, secrets=None, mcp=None):
+    """One named profile in the master. uses: {machine id: {"use": what it is for, "key": key file}}.
+    secrets: {variable: file}. mcp: names from mcp.json."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise actions.Refused("A profile name is up to 40 letters, digits, spaces, - or _.")
     known, clean = reachable(), {}
@@ -93,8 +134,15 @@ def save_profile(name, mode="", uses=None):
         if key and not os.path.isfile(os.path.expanduser(key.replace("~", actions.home(), 1))):
             raise actions.Refused(f"There is no key file {key}.")
         clean[mid] = {**({"use": use} if use else {}), **({"key": key} if key else {})}
+    secrets, mcp = secrets or {}, mcp or []
+    secret_values(secrets)   # every file is there and readable; the values are dropped
+    unknown = [n for n in mcp if n not in mcp_servers()]
+    if unknown:
+        raise actions.Refused(f"No MCP server called {str(unknown[0])[:60]} in {mcp_path()}.", 404)
     data = read(master_path())
-    data.setdefault("profiles", {})[name] = {**check_settings({"mode": mode}), "machines": clean}
+    data.setdefault("profiles", {})[name] = {**check_settings({"mode": mode}), "machines": clean,
+                                             **({"secrets": secrets} if secrets else {}),
+                                             **({"mcp": list(mcp)} if mcp else {})}
     write(master_path(), data)
     return f"Profile {name} saved."
 
@@ -122,7 +170,8 @@ def forget(name):
 
 
 def effective(name, **session):
-    """{"profile", "settings": {key: {"value", "from"}}, "machines": [{"id", "use", "key", "user", "address"}]}."""
+    """{"profile", "settings": {key: {"value", "from"}}, "machines": [{"id", "use", "key", "user", "address"}],
+    "secrets": {variable: file}, "mcp": {name: server}}."""
     shared, own = master(), read(project_path(name))
     chosen = own.get("profile") or shared["defaults"].get("profile") or ""
     if chosen and chosen not in shared["profiles"]:
@@ -142,7 +191,14 @@ def effective(name, **session):
         user, _, host = to.rpartition("@")
         rows.append({"id": mid, "use": row.get("use", ""), "key": row.get("key", ""),
                      "user": user or m["user"], "address": host if user else m["address"]})
-    return {"profile": chosen, "settings": settings, "machines": rows}
+    secrets = profile.get("secrets") or {}
+    secret_values(secrets)   # refuse before a worktree is made, not after
+    servers = mcp_servers() if profile.get("mcp") else {}
+    gone = [n for n in profile.get("mcp") or [] if n not in servers]
+    if gone:
+        raise actions.Refused(f"Profile {chosen} names the MCP server {gone[0]}, which is not in {mcp_path()}.", 409)
+    return {"profile": chosen, "settings": settings, "machines": rows, "secrets": secrets,
+            "mcp": {n: servers[n] for n in profile.get("mcp") or []}}
 
 
 def alias(mid):

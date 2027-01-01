@@ -75,9 +75,11 @@ class Runner:
                            "updated, agent, setup) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                            (sid, project, actions.redact(text.split("\n")[0][:80]), cwd, branch, mode, model, effort,
                             "working", now, now, agent,
-                            json.dumps({"profile": setup["profile"], "machines": setup["machines"]})))
+                            json.dumps({k: setup[k] for k in ("profile", "machines", "secrets", "mcp")})))
             if note:
                 sessions.add_event(sid, "error", note)
+            if setup["mcp"] and agent != "claude":
+                sessions.add_event(sid, "error", "This agent does not get the profile's MCP servers yet.")
             self.deliver(sid, text)
         return {"id": sid}
 
@@ -126,19 +128,26 @@ class Runner:
             if kind == "ref":   # the agent's own name for the conversation, to resume it
                 sessions.keep_ref(sid, text)
             else:
-                sessions.add_event(sid, kind, text)
+                sessions.add_event(sid, kind, hide(text))
+
+        def hide(text):   # a command may echo a secret: keep it out of the log and off the page
+            for value in run["driver"].secrets:
+                text = str(text).replace(value, "[secret]") if len(value) >= 6 else text
+            return text
+
+        run["hide"] = hide
 
         def ask(tool, data):
             return approvals.ask(os.path.join(sessions.conf(), "approvals"), sid, tool, data)
 
         driver = run["driver"] = drivers.DRIVERS[session["agent"]](session, write, emit,
-                                                                   lambda error: self.finish(sid, run, error), ask)
+                                                                   lambda error: self.finish(sid, run, error and hide(error)), ask)
         name = driver.__class__.__name__
         try:
             proc = run["proc"] = subprocess.Popen(
                 driver.command(bool(chat.find(actions.home(), sid))), cwd=session["cwd"], stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=driver.env())
-        except OSError as e:
+        except (OSError, actions.Refused) as e:
             sessions.add_event(sid, "error", f"{name} did not start: {e}", "failed")
             return None
         self.live[sid] = run
@@ -183,7 +192,7 @@ class Runner:
         approvals.drop(os.path.join(sessions.conf(), "approvals"), sid)
         if run["working"] and not run["stopped"]:
             run["working"] = False
-            sessions.add_event(sid, "error", "".join(run["errors"]).strip() or f"The agent ended with code {code}", "failed")
+            sessions.add_event(sid, "error", run["hide"]("".join(run["errors"]).strip()) or f"The agent ended with code {code}", "failed")
 
     def stop(self, id):
         with self.lock:

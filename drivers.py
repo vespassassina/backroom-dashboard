@@ -22,12 +22,20 @@ ABOUT = ("You are working on a project in a Backroom session. The user follows i
 def about(session):
     shared = workspace.shared_prompt()
     reach = profiles.about(machines_of(session))
+    names = ", ".join(setup_of(session).get("secrets") or {})
+    if names:
+        reach += (f"\n\n" if reach else "") + (f"Secrets set for you as environment variables: {names}. Use them by "
+                                               "name and never print their values.")
     return ABOUT + (f"\n\nShared rules for every project:\n{shared}" if shared else "") + (f"\n\n{reach}" if reach else "")
 
 
+def setup_of(session):
+    """What the session was started with."""
+    return json.loads(session.get("setup") or "{}")
+
+
 def machines_of(session):
-    """The machines the session was started with."""
-    return json.loads(session.get("setup") or "{}").get("machines") or []
+    return setup_of(session).get("machines") or []
 
 
 def brief(data):
@@ -48,10 +56,13 @@ def texts(content):
 class Driver:
     def __init__(self, session, write, emit, done, ask):
         self.session, self.write, self.emit, self.done, self.ask = session, write, emit, done, ask
+        self.secrets = []   # the values handed to the agent, to keep them off the page
 
     def env(self):
         """The agent's environment, with the session's own ssh first on the PATH when it has machines."""
-        env = agents.env()
+        values = profiles.secret_values(setup_of(self.session).get("secrets") or {})
+        self.secrets = list(values.values())
+        env = dict(agents.env(), **values)
         bin_dir = profiles.ssh_setup(self.session["id"], machines_of(self.session))
         return dict(env, PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', os.defpath)}") if bin_dir else env
 
@@ -73,6 +84,8 @@ class Claude(Driver):
         args += ["--effort", s["effort"]] if s["effort"] else []
         mode = "bypassPermissions" if s["mode"] == "full" else s["mode"]
         args += ["--permission-mode", mode] if mode != "default" else []
+        servers = setup_of(s).get("mcp")
+        args += ["--mcp-config", json.dumps({"mcpServers": servers})] if servers else []
         args += ["--append-system-prompt", about(s)]
         return args + (["--resume", s["id"]] if resume else ["--session-id", s["id"]])
 

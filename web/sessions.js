@@ -147,7 +147,9 @@ async function profileDraw(p, box) {
         h('span', {class: 'grow'}, k == 'mode' ? v.modes[s.value] : s.value || 'the agent\'s own'), h('small', {class: 'dim'}, 'from ' + s.from))),
       e.machines.length ? e.machines.map(m => h('div', {class: 'row'}, h('b', {}, m.id), h('span', {class: 'grow'}, m.use),
         h('small', {class: 'dim'}, `${m.user}@${m.address}${m.key ? ' · ' + m.key : ''}`)))
-        : h('p', {class: 'dim'}, 'No machines.')] : null,
+        : h('p', {class: 'dim'}, 'No machines.'),
+      Object.entries(e.secrets).map(([n, path]) => h('div', {class: 'row'}, h('b', {}, n), h('small', {class: 'dim'}, 'secret from ' + path))),
+      e.mcp.length ? h('div', {class: 'row'}, h('b', {}, 'MCP'), h('span', {class: 'grow'}, e.mcp.join(', '))) : null] : null,
     h('h3', {}, 'Profiles'), h('p', {class: 'dim'}, 'Shared by all projects, kept in ~/backroom-master/profiles.json.'),
     names.map(n => h('div', {class: 'row'}, h('b', {class: 'grow'}, n),
       h('small', {class: 'dim'}, Object.keys(v.profiles[n].machines || {}).join(', ') || 'no machines'),
@@ -166,15 +168,22 @@ function profileForm(v, name, after) {
       use: h('input', {placeholder: 'What it is for: GPU, build, deploy, test', 'aria-label': `What ${m.name} is for`, value: had?.use || ''}),
       key: h('input', {placeholder: 'Key file (empty: the usual one)', 'aria-label': `Key for ${m.name}`, value: had?.key || '', autocapitalize: 'none'})};
   });
+  const secrets = h('textarea', {rows: 2, placeholder: 'Secrets, one per line: NAME=~/path/to/file', 'aria-label': 'Secrets', autocapitalize: 'none'});
+  secrets.value = Object.entries(was.secrets || {}).map(([n, path]) => `${n}=${path}`).join('\n');
+  const servers = v.mcp.map(n => ({n, on: h('input', {type: 'checkbox', checked: (was.mcp || []).includes(n)})}));
+  const pairs = () => Object.fromEntries(secrets.value.split('\n').map(l => l.trim()).filter(Boolean)
+    .map(l => { const i = l.indexOf('='); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()] }));
   const send = async (path, body) => {
     try { say((await api(path, body)).message); d.close(); after() } catch (e) {}
   };
   const d = sheet(name ? `Profile ${name}` : 'New profile', h('form', {class: 'keyform', onsubmit: e => {
     e.preventDefault();
     send('profile/save', {name: called.value.trim(), mode: mode.value,
-      machines: Object.fromEntries(rows.filter(r => r.on.checked).map(r => [r.id, {use: r.use.value, key: r.key.value}]))});
+      machines: Object.fromEntries(rows.filter(r => r.on.checked).map(r => [r.id, {use: r.use.value, key: r.key.value}])),
+      secrets: pairs(), mcp: servers.filter(s => s.on.checked).map(s => s.n)});
   }}, called, mode,
-    rows.length ? rows.map(r => h('div', {}, h('label', {}, r.on, ' ' + r.name), r.use, r.key)) : h('p', {class: 'dim'}, 'No SSH machines yet: add them under Lab, Machines.'),
+    rows.length ? rows.map(r => h('div', {}, h('label', {}, r.on, ' ' + r.name), r.use, r.key)) : h('p', {class: 'dim'}, 'No SSH machines yet: add them under Lab, Machines.'), secrets,
+    servers.length ? servers.map(s => h('label', {}, s.on, ' MCP: ' + s.n)) : h('p', {class: 'dim'}, 'MCP servers for a profile go in ~/backroom-master/mcp.json.'),
     h('div', {class: 'btns'}, name ? btn('Delete', () => confirm(`Delete the profile ${name}?`) && send('profile/delete', {name}), 'del') : null,
       h('button', {type: 'submit', class: 'btn go'}, 'Save'))));
 }
