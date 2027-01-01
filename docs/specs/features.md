@@ -21,8 +21,7 @@ None of this is decided or built.
 Later: the same prompt to two agents, then compare; "try it" puts a session branch in the checkout; a side question
 without disturbing the session; voice on the phone.
 
-Gaps in the [spec](workspaces.md): sessions are refused over the limit instead of queued, and push comes last although
-1 and 9 need it.
+Gap in the [spec](workspaces.md): push came last although 1 and 9 need it.
 
 ## From T3 Code
 

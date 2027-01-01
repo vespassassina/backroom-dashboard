@@ -49,6 +49,36 @@ class Runner:
         if self.working() >= self.limit:
             raise actions.Refused(f"{self.limit} sessions are already working. Wait for one, or stop it.", 429)
 
+    def submit(self, sid, text, setup):
+        """Send now if there is room and nobody is waiting, else hold it. True when held. Call with the lock."""
+        if self.working() >= self.limit or sessions.next_queued():
+            sessions.queue(sid, text, setup)
+            return True
+        self.go(sid, text, setup)
+        return False
+
+    def go(self, sid, text, setup):
+        first = setup and profiles.setup_script(sessions.get(sid)["project"])
+        if first:
+            self.run_script(sid, first, then=text)
+        else:
+            self.deliver(sid, text)
+
+    def pump(self):
+        """Give free places to the sessions that wait, oldest first."""
+        with self.lock:
+            while self.working() < self.limit:
+                sid = sessions.next_queued()
+                if not sid:
+                    return
+                try:
+                    held = sessions.unqueue(sid)
+                    sessions.add_event(sid, "tool", "It waited for a free place.", "working")
+                    self.go(sid, held["text"], held["setup"])
+                except Exception as e:   # one broken session must not hold up the rest
+                    why = str(e) if isinstance(e, actions.Refused) else f"It could not start: {type(e).__name__}."
+                    sessions.add_event(sid, "error", why, "failed")
+
     def start(self, project, text, mode="", model="", effort="", own_copy=True, agent="", at=""):
         """What is left empty comes from the project and the master (profiles.effective)."""
         name = projects.get(project)["name"]
@@ -75,7 +105,6 @@ class Runner:
             raise actions.Refused(f"{agents.entry(agent)['name']} is not installed. Install it under Agents.", 409)
         text = self.message(text)
         with self.lock:
-            self.room()
             sid = str(uuid.uuid4())
             cwd, branch = (at, "") if at else sessions.place(project, sid, own_copy)   # at: a review's folder
             now = time.time()
@@ -89,12 +118,8 @@ class Runner:
                 sessions.add_event(sid, "error", note)
             if setup["mcp"] and agent != "claude":
                 sessions.add_event(sid, "error", "This agent does not get the profile's MCP servers yet.")
-            first = branch and profiles.setup_script(name)
-            if first:
-                self.run_script(sid, first, then=text)
-            else:
-                self.deliver(sid, text)
-        return {"id": sid}
+            held = self.submit(sid, text, bool(branch))
+        return {"id": sid, "queued": held}
 
     def terminal(self, project, name, text, own_copy):
         """A session that is a shell: nothing is driven and nothing runs until the Terminal page opens it."""
@@ -121,13 +146,18 @@ class Runner:
     def send(self, id, text):
         text = self.message(text)
         with self.lock:
-            if sessions.get(id)["agent"] == "terminal":
+            session = sessions.get(id)
+            if session["agent"] == "terminal":
                 raise actions.Refused("This session is a terminal: type in it.", 409)
+            if session["state"] == "queued":
+                raise actions.Refused("It is waiting for a free place. Stop it to change the message.", 409)
             if self.live.get(id, {}).get("working"):
                 raise actions.Refused("Still working on the last message.", 409)
-            self.room()
-            self.deliver(id, text)
-        return {"id": id}
+            setup = json.loads(session["queued"] or "{}").get("setup", False)   # stopped before it could run
+            if setup:
+                sessions.unqueue(id)
+            held = self.submit(id, text, setup)
+        return {"id": id, "queued": held}
 
     def deliver(self, sid, text):
         """Hand a message to the session's process, starting one if there is none."""
@@ -187,6 +217,8 @@ class Runner:
             session = sessions.get(id)
             if self.live.get(id, {}).get("working"):
                 raise actions.Refused("Wait for the turn to end, or stop it.", 409)
+            if session["state"] == "queued":
+                raise actions.Refused("It is waiting for a free place.", 409)
             command = profiles.scripts(session["project"])["scripts"].get(name)
             if not command:
                 raise actions.Refused("No such script.", 404)
@@ -238,6 +270,7 @@ class Runner:
                     sessions.add_event(sid, "done", "", after)
                 if then is not None:   # a failed setup does not lose the message
                     self.deliver(sid, then)
+                self.pump()
 
         threading.Thread(target=wait, daemon=True).start()
 
@@ -304,6 +337,7 @@ class Runner:
             sessions.add_event(sid, "error", error, "failed")
         else:
             sessions.add_event(sid, "done", "", "done")
+        self.pump()
 
     def follow(self, sid, run):
         """Turn the process's output into events until it ends."""
@@ -322,11 +356,18 @@ class Runner:
             self.mark(sid, run)
             run["working"] = False
             sessions.add_event(sid, "error", run["hide"]("".join(run["errors"]).strip()) or f"The agent ended with code {code}", "failed")
+        self.pump()
 
     def stop(self, id):
         with self.lock:
             run = self.live.get(id)
-            if run:
+            if sessions.get(id)["state"] == "queued":
+                held = sessions.unqueue(id)
+                if held["setup"]:
+                    sessions.queue(id, "", True)   # remembered for the next message
+                sessions.add_event(id, "user", held["text"])
+                sessions.add_event(id, "error", "Stopped before it started.", "stopped")
+            elif run:
                 run["stopped"], run["working"] = True, False
                 if run.get("script"):   # the shell and what it started
                     if run["proc"].poll() is None:
@@ -340,6 +381,7 @@ class Runner:
                     pass
                 self.mark(id, run)
                 sessions.add_event(id, "error", "Stopped.", "stopped")
+        self.pump()
         return {"id": id}
 
     def idle(self, sid):
@@ -348,7 +390,7 @@ class Runner:
             if self.live.get(sid, {}).get("working"):
                 return None
             state = sessions.get(sid)["state"]
-        return None if state == "working" else state
+        return None if state in ("working", "queued") else state
 
     def close_idle(self, now):
         with self.lock:
@@ -397,12 +439,14 @@ def main():
     runner = Runner(int(config.get("sessions", "limit", 4) or 4))
     runner.recover()
     runner.tasks.recover()
+    runner.pump()   # what waited before a restart
     server = serve(runner)
 
     def sweep():
         while True:
             time.sleep(30)
             runner.close_idle(time.time())
+            runner.pump()
             try:
                 runner.tasks.tick(time.time())
             except Exception as e:   # the sweep must go on

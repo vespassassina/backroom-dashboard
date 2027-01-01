@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2027-01-01: over the limit, a message waits
+
+- A session over the limit was refused, so the sender had to come back and try again. Now it is held (state
+  `queued`, in `sessions.db`) and sent oldest first. A restart keeps it.
+- Scripts run by a button or a pipeline step are still refused over the limit: a pipeline retries them itself.
+- One queue, no priorities: a message from a person waits behind a scheduled task.
+
 ## 2027-01-01: Push is Web Push with nothing in it
 
 - The page installs (manifest, service worker, icons). No native app, no offline cache.

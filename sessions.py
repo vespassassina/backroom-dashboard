@@ -42,7 +42,7 @@ def connect():
     db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, "
                "time REAL, type TEXT, text TEXT)")
     have = {r["name"] for r in db.execute("PRAGMA table_info(sessions)")}
-    for column, default in (("agent", "claude"), ("ref", ""), ("setup", "")):   # columns that older sessions.db files lack
+    for column, default in (("agent", "claude"), ("ref", ""), ("setup", ""), ("queued", "")):   # columns that older sessions.db files lack
         if column not in have:
             db.execute(f"ALTER TABLE sessions ADD COLUMN {column} TEXT NOT NULL DEFAULT '{default}'")
     db.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project TEXT, name TEXT, prompt TEXT, agent TEXT, "
@@ -61,6 +61,28 @@ def add_event(sid, kind, text="", state=None):
         db.execute("INSERT INTO events (session, time, type, text) VALUES (?, ?, ?, ?)",
                    (sid, now, kind, actions.redact(str(text))[:MAX_TEXT]))
         db.execute("UPDATE sessions SET updated = ?, state = COALESCE(?, state) WHERE id = ?", (now, state, sid))
+
+
+def queue(sid, text, setup):
+    """Hold a message until there is room; `setup` says the project's setup script still has to run first."""
+    with connect() as db:
+        db.execute("UPDATE sessions SET queued = ?, state = 'queued', updated = ? WHERE id = ?",
+                   (json.dumps({"text": text, "setup": setup}), time.time(), sid))
+
+
+def unqueue(sid):
+    """The held message, no longer held. Its state is left for the caller to set."""
+    held = json.loads(get(sid)["queued"] or "{}")
+    with connect() as db:
+        db.execute("UPDATE sessions SET queued = '' WHERE id = ?", (sid,))
+    return held
+
+
+def next_queued():
+    """The session that has waited longest, or None."""
+    with connect() as db:
+        row = db.execute("SELECT id FROM sessions WHERE state = 'queued' ORDER BY updated, rowid LIMIT 1").fetchone()
+    return row["id"] if row else None
 
 
 def keep_ref(sid, ref):

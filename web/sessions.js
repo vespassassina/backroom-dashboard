@@ -130,7 +130,7 @@ async function agentList(box, choice, chosen) {
 }
 
 async function sessionView(p, box) {
-  const sid = SESS.open, log = h('div', {}), asks = h('div', {}), state = h('span', {}), head = h('div', {class: 'row'});
+  const sid = SESS.open, log = h('div', {}), held = h('div', {}), asks = h('div', {}), state = h('span', {}), head = h('div', {class: 'row'});
   const text = h('textarea', {rows: 2, placeholder: 'Next message', 'aria-label': 'Next message'});
   const send = h('button', {type: 'submit', class: 'btn go'}, 'Send');
   const stop = btn('Stop', async () => { try { await api('session/stop', {id: sid}); poll() } catch (e) {} });
@@ -138,7 +138,7 @@ async function sessionView(p, box) {
   const runs = h('div', {class: 'btns'});
   api('profiles?project=' + encodeURIComponent(p.name)).then(v => put(runs, Object.keys(v.scripts).map(name =>
     btn('Run ' + name, async () => { try { await api('session/script', {id: sid, name}); poll() } catch (x) {} })))).catch(() => {});
-  put(box, head, log, asks, runs, h('form', {class: 'keyform', onsubmit: async e => {
+  put(box, head, log, held, asks, runs, h('form', {class: 'keyform', onsubmit: async e => {
     e.preventDefault();
     try { await api('session/send', {id: sid, text: text.value}); text.value = ''; poll() } catch (err) {}
   }}, text, h('div', {class: 'btns'}, send, stop)));
@@ -187,7 +187,10 @@ async function sessionView(p, box) {
         sessionState({...s, needs: r.asks.length}),
         s.state == 'working' ? null : btn('Remove', async () => { try { say((await api('session/remove', {id: sid})).message); back() } catch (e) {} }, 'del'));
     }
-    send.disabled = s.state == 'working'; stop.hidden = s.state != 'working';
+    const busy = s.state == 'working' || s.state == 'queued';
+    send.disabled = busy; stop.hidden = !busy;
+    put(held, s.state == 'queued' ? h('div', {class: 'card'}, h('p', {class: 'dim'}, 'Waiting for a free place. It starts by itself.'),
+      h('pre', {style: 'white-space:pre-wrap'}, JSON.parse(s.queued || '{}').text || '')) : null);
     const now = r.asks.map(q => q.id).join();
     if (now != shown) {
       shown = now;

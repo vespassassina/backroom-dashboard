@@ -41,7 +41,17 @@ class Sessions(unittest.TestCase):
             self.addCleanup(patch.stop)
         workspace.create("demo")
         self.runner = sessiond.Runner(limit=1)
-        self.addCleanup(lambda: [run["proc"].kill() for run in list(self.runner.live.values())])
+        self.addCleanup(self.end, self.runner)
+
+    def end(self, runner):
+        """Kill what still runs, and wait, so no thread of this test reaches into the next one's folder."""
+        runner.limit = 0
+        threads = threading.enumerate()
+        for run in list(runner.live.values()):
+            run["proc"].kill()
+        for thread in threads:
+            if getattr(thread, "_target", None) == runner.follow:
+                thread.join(5)
 
     def wait(self, sid, state):
         for _ in range(200):
@@ -68,12 +78,34 @@ class Sessions(unittest.TestCase):
         self.assertEqual([s["id"] for s in backroom.project_sessions("demo")["sessions"]], [sid])
         self.assertEqual(backroom.session_poll(sid, 0)["events"][0]["text"], "hello")
 
+    def test_over_the_limit_a_message_waits_its_turn(self):
+        first = self.runner.start("demo", "hang")["id"]
+        second, third = self.runner.start("demo", "second"), self.runner.start("demo", "third")
+        self.assertTrue(second["queued"] and third["queued"])
+        second, third = second["id"], third["id"]
+        self.assertIsNone(self.runner.idle(second))   # a pipeline goes on waiting
+        with self.assertRaises(actions.Refused):
+            self.runner.send(second, "more")
+        self.runner.stop(third)   # given up before it ran: the message stays readable
+        self.assertEqual([e["text"] for e in sessions.events(third)], ["third", "Stopped before it started."])
+        self.runner.stop(first)
+        self.wait(second, "done")
+        self.assertIn("got second", [e["text"] for e in sessions.events(second)])
+        self.assertEqual(sessions.get(third)["state"], "stopped")
+
+    def test_what_waited_runs_after_a_restart(self):
+        self.runner.start("demo", "hang")
+        sid = self.runner.start("demo", "later")["id"]
+        again = sessiond.Runner(limit=1)
+        self.addCleanup(self.end, again)
+        again.recover()
+        again.pump()
+        self.wait(sid, "done")
+
     def test_stop_the_limit_and_a_failure(self):
         sid = self.runner.start("demo", "hang")["id"]
         with self.assertRaises(actions.Refused):
             self.runner.send(sid, "more")
-        with self.assertRaises(actions.Refused):
-            self.runner.start("demo", "second")
         with self.assertRaises(actions.Refused):
             workspace.delete("demo", "demo")
         self.runner.stop(sid)

@@ -222,7 +222,8 @@ sed "s|@USER@|$USER|g; s|@HOME@|$HOME|g; s|@APP@|$PWD|g" system/backroom-session
 sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 ```
 
-Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
+Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`. A message over the
+limit waits and is sent when a place is free, oldest first, also after a restart.
 
 **Undo and scripts.** A turn that changed files shows what changed and can be undone. Per project you can name
 commands (tests, install) to run from a session, and one that runs first in every new copy.

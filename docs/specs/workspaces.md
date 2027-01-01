@@ -142,4 +142,4 @@ A native app later uses the same API and event stream.
 | 8 | Installable app and push | a question is answered from the phone |
 
 Measured 2026-12-31: one driven Claude Code process peaks near 200 MB and waits near 180 MB. A 4 GB machine holds
-about ten; builds and tests come on top. The default limit is four working sessions; a fifth is refused, not yet queued.
+about ten; builds and tests come on top. The default limit is four working sessions; a fifth waits in a queue.
