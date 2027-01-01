@@ -310,9 +310,7 @@ class Pipelines:
         workspace.git(cwd, "add", "-A")
         if not workspace.git(cwd, "diff", "--cached", "--quiet").returncode:
             return
-        who = [] if workspace.git(cwd, "config", "user.email").stdout.strip() else [
-            "-c", "user.name=Backroom", "-c", "user.email=backroom@localhost"]
-        done = workspace.git(cwd, *who, "commit", "-q", "-m", message)
+        done = workspace.git(cwd, *workspace.author(cwd), "commit", "-q", "-m", message)
         if done.returncode:
             raise Stop(f"git could not commit: {done.stderr.strip()[-200:]}")
 
@@ -348,9 +346,7 @@ class Pipelines:
             raise Stop("The project folder has changes that are not committed: not merged.")
         if workspace.git(folder, "symbolic-ref", "-q", "HEAD").returncode:
             raise Stop("The project folder is on no branch: not merged.")
-        who = [] if workspace.git(folder, "config", "user.email").stdout.strip() else [
-            "-c", "user.name=Backroom", "-c", "user.email=backroom@localhost"]
-        done = workspace.git(folder, *who, "merge", "--no-ff", "--no-edit", "-q", branch)
+        done = workspace.git(folder, *workspace.author(folder), "merge", "--no-ff", "--no-edit", "-q", branch)
         if done.returncode:
             workspace.git(folder, "merge", "--abort")
             raise Stop(f"The merge failed: {(done.stdout + done.stderr).strip()[-200:]}")

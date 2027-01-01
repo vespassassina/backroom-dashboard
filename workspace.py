@@ -53,6 +53,13 @@ def git(folder, *args, timeout=60):
                           capture_output=True, text=True, timeout=timeout)
 
 
+def author(folder):
+    """git options that let a commit succeed where nobody set up a git identity: it is then Backroom's."""
+    if git(folder, "config", "user.email").stdout.strip():
+        return []
+    return ["-c", "user.name=Backroom", "-c", "user.email=backroom@localhost"]
+
+
 def master():
     """The master folder, with the default files the first time. Files you change or remove stay that way."""
     root = master_dir()
@@ -88,7 +95,7 @@ def scaffold(folder, name, about):
                 f.write(text)
     git(folder, "init", "-q", "-b", "main")
     git(folder, "add", "-A")
-    git(folder, "commit", "-q", "-m", "Start the project from the template")   # fails harmlessly without a git identity
+    git(folder, *author(folder), "commit", "-q", "-m", "Start the project from the template")
 
 
 def run(*args, cwd=None):

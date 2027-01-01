@@ -78,6 +78,14 @@ class Sessions(unittest.TestCase):
         self.assertEqual([s["id"] for s in backroom.project_sessions("demo")["sessions"]], [sid])
         self.assertEqual(backroom.session_poll(sid, 0)["events"][0]["text"], "hello")
 
+    def test_a_new_project_has_a_commit_without_a_git_identity(self):
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            for name in IDENTITY:
+                del os.environ[name]   # the surrounding patch puts them back
+            workspace.create("bare")
+            folder = f"{self.home}/projects/bare"
+            self.assertEqual(workspace.git(folder, "log", "--format=%an").stdout.strip(), "Backroom")
+
     def test_over_the_limit_a_message_waits_its_turn(self):
         first = self.runner.start("demo", "hang")["id"]
         second, third = self.runner.start("demo", "second"), self.runner.start("demo", "third")
