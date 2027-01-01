@@ -10,6 +10,7 @@ import sqlite3
 import time
 
 import actions
+import checkpoints
 import profiles
 import projects
 import term
@@ -95,6 +96,22 @@ def end_shell(sid):
     term.end([term.HERE, sid, ""])
 
 
+def checkpoint(sid, seq):
+    """(before, after) of one checkpoint event."""
+    with connect() as db:
+        row = db.execute("SELECT text FROM events WHERE session = ? AND seq = ? AND type = 'checkpoint'",
+                         (sid, int(seq))).fetchone()
+    if not row:
+        raise actions.Refused("No such checkpoint.", 404)
+    return tuple(row["text"].split()[:2])
+
+
+def diff(sid, seq):
+    session = get(sid)
+    before, after = checkpoint(sid, seq)
+    return {"diff": checkpoints.diff(session["cwd"], before, after)}
+
+
 def place(name, sid, own_copy=True):
     """(folder, branch) a new session works in: its own worktree, or the project folder itself."""
     project = projects.get(name)
@@ -120,6 +137,10 @@ def remove(sid):
     if session["state"] == "working":
         raise actions.Refused("The agent is working. Stop it first.", 409)
     cwd = session["cwd"]
+    try:
+        repository = checkpoints.home(cwd) if os.path.isdir(cwd) else ""
+    except actions.Refused:
+        repository = ""
     if session["branch"] and os.path.isdir(cwd):
         done = workspace.git(cwd, "worktree", "remove", cwd, timeout=300)
         if done.returncode:
@@ -133,6 +154,8 @@ def remove(sid):
         db.execute("DELETE FROM events WHERE session = ?", (sid,))
         db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
     profiles.drop(sid)
+    if repository:
+        checkpoints.drop(repository, sid)
     kept = f" Its branch {session['branch']} is kept." if session["branch"] else ""
     return f"Session removed.{kept}"
 

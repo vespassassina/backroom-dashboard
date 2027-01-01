@@ -5,9 +5,11 @@ Listens on a socket only this user can open. Run it beside Backroom (backroom-se
 """
 import json
 import os
+import signal
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -16,6 +18,7 @@ import actions
 import agents
 import approvals
 import chat
+import checkpoints
 import config
 import drivers
 import profiles
@@ -23,6 +26,7 @@ import projects
 import sessions
 
 IDLE_S = 900   # a waiting process is closed after this; the next message resumes the conversation
+SCRIPT_S = 900
 
 class Runner:
     def __init__(self, limit=4):
@@ -82,7 +86,11 @@ class Runner:
                 sessions.add_event(sid, "error", note)
             if setup["mcp"] and agent != "claude":
                 sessions.add_event(sid, "error", "This agent does not get the profile's MCP servers yet.")
-            self.deliver(sid, text)
+            first = branch and profiles.setup_script(name)
+            if first:
+                self.run_script(sid, first, then=text)
+            else:
+                self.deliver(sid, text)
         return {"id": sid}
 
     def terminal(self, project, name, text, own_copy):
@@ -96,6 +104,10 @@ class Runner:
                        "updated, agent, setup) VALUES (?,?,?,?,?,'','','',?,?,?,'terminal',?)",
                        (sid, project, title, cwd, branch, "terminal", now, now,
                         json.dumps({k: setup[k] for k in ("profile", "machines", "secrets")})))
+        first = branch and profiles.setup_script(name)
+        if first:
+            with self.lock:
+                self.run_script(sid, first, after="terminal")
         return {"id": sid}
 
     def message(self, text):
@@ -126,10 +138,105 @@ class Runner:
             if not run:
                 return
         run["working"] = True
+        run["before"] = self.snapshot(session)
         try:
             run["driver"].send(text)
         except OSError:
             pass   # it has ended: follow() reports why
+
+    def snapshot(self, session):
+        try:
+            return checkpoints.snapshot(session["cwd"], session["id"])
+        except (actions.Refused, OSError) as e:   # never stops a turn
+            sessions.add_event(session["id"], "error", f"No checkpoint for this turn: {e}")
+            return ""
+
+    def mark(self, sid, run):
+        """What the turn changed, if anything."""
+        before = run.pop("before", "")
+        if not before:
+            return
+        session = sessions.get(sid)
+        after = self.snapshot(session)
+        try:
+            if after and not checkpoints.same(session["cwd"], before, after):
+                sessions.add_event(sid, "checkpoint", f"{before} {after}")
+        except actions.Refused as e:
+            sessions.add_event(sid, "error", f"No checkpoint for this turn: {e}")
+
+    def undo(self, id, seq):
+        """Put the files back as they were before the turn that ended with checkpoint `seq`."""
+        with self.lock:
+            session = sessions.get(id)
+            if self.live.get(id, {}).get("working"):
+                raise actions.Refused("Wait for the turn to end, or stop it.", 409)
+            if not session["branch"] or not os.path.isdir(session["cwd"]):
+                raise actions.Refused("Undo needs the session's own copy: the project folder is shared.", 409)
+            before, after = checkpoints.restore(session["cwd"], id, sessions.checkpoint(id, seq)[0])
+            if before == after:
+                return {"message": "The files are already like that."}
+            sessions.add_event(id, "checkpoint", f"{before} {after} undo")
+        return {"message": "Files put back. Commits stay, and the agent is not told."}
+
+    def script(self, id, name):
+        """Run one of the project's scripts in the session's folder."""
+        with self.lock:
+            session = sessions.get(id)
+            if self.live.get(id, {}).get("working"):
+                raise actions.Refused("Wait for the turn to end, or stop it.", 409)
+            command = profiles.scripts(session["project"])["scripts"].get(name)
+            if not command:
+                raise actions.Refused("No such script.", 404)
+            self.room()
+            self.run_script(id, (name, command), after=session["state"])
+        return {"id": id}
+
+    def run_script(self, sid, script, then=None, after="done"):
+        """Start a script beside the session; then send `then`, or leave the session in state `after`."""
+        name, command = script
+        session = sessions.get(sid)
+        driver = drivers.Driver(session, None, None, None, None)
+        sessions.add_event(sid, "tool", f"Script {name}: {command}", "working")
+        # Before it starts, or a quick script's changes are already in the snapshot.
+        before = self.snapshot(session) if then is None and session["agent"] != "terminal" else ""
+        try:
+            env = driver.env()
+            out = tempfile.TemporaryFile("w+", errors="replace")
+            proc = subprocess.Popen(["bash", "-c", command], cwd=session["cwd"], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        except (OSError, actions.Refused) as e:
+            sessions.add_event(sid, "error", f"Script {name} did not start: {e}", "failed")
+            return
+        run = self.live[sid] = {"proc": proc, "working": True, "stopped": False, "idle": 0, "script": True}
+        run["before"] = before
+
+        def wait():
+            try:
+                code = proc.wait(SCRIPT_S)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                code = f"stopped after {SCRIPT_S} s"
+                proc.wait()
+            out.seek(max(0, out.seek(0, os.SEEK_END) - 4000))
+            text = out.read()
+            out.close()
+            for value in driver.secrets:
+                text = text.replace(value, "[secret]") if len(value) >= 6 else text
+            with self.lock:
+                if self.live.get(sid) is not run or run["stopped"]:
+                    return
+                if text.strip():
+                    sessions.add_event(sid, "output", text)
+                self.mark(sid, run)
+                del self.live[sid]
+                if code:
+                    sessions.add_event(sid, "error", f"Script {name} failed ({code}).", "failed")
+                elif then is None:
+                    sessions.add_event(sid, "done", "", after)
+                if then is not None:   # a failed setup does not lose the message
+                    self.deliver(sid, then)
+
+        threading.Thread(target=wait, daemon=True).start()
 
     def spawn(self, session):
         sid = session["id"]
@@ -187,6 +294,7 @@ class Runner:
         """The agent says its turn is over."""
         if not run["working"]:
             return
+        self.mark(sid, run)   # before it counts as free, so the next message cannot slip in
         run["working"], run["idle"] = False, time.time()
         if error:
             sessions.add_event(sid, "error", error, "failed")
@@ -207,6 +315,7 @@ class Runner:
                 del self.live[sid]
         approvals.drop(os.path.join(sessions.conf(), "approvals"), sid)
         if run["working"] and not run["stopped"]:
+            self.mark(sid, run)
             run["working"] = False
             sessions.add_event(sid, "error", run["hide"]("".join(run["errors"]).strip()) or f"The agent ended with code {code}", "failed")
 
@@ -215,7 +324,17 @@ class Runner:
             run = self.live.get(id)
             if run:
                 run["stopped"], run["working"] = True, False
-                run["proc"].terminate()
+                if run.get("script"):   # the shell and what it started
+                    if run["proc"].poll() is None:
+                        os.killpg(run["proc"].pid, signal.SIGTERM)
+                    del self.live[id]
+                else:
+                    run["proc"].terminate()
+                try:
+                    run["proc"].wait(5)
+                except subprocess.TimeoutExpired:
+                    pass
+                self.mark(id, run)
                 sessions.add_event(id, "error", "Stopped.", "stopped")
         return {"id": id}
 
@@ -228,7 +347,8 @@ class Runner:
     def handle(self, request):
         """One request from the socket, answered as a dict."""
         try:
-            what = {"start": self.start, "send": self.send, "stop": self.stop}[request.pop("cmd")]
+            what = {"start": self.start, "send": self.send, "stop": self.stop, "undo": self.undo,
+                    "script": self.script}[request.pop("cmd")]
             return what(**request)
         except actions.Refused as e:
             return {"error": str(e), "code": e.code}

@@ -78,12 +78,29 @@ async function sessionView(p, box) {
   const send = h('button', {type: 'submit', class: 'btn go'}, 'Send');
   const stop = btn('Stop', async () => { try { await api('session/stop', {id: sid}); poll() } catch (e) {} });
   const back = () => { clearTimeout(SESS.timer); SESS.open = ''; sessionList(p, box) };
-  put(box, head, log, asks, h('form', {class: 'keyform', onsubmit: async e => {
+  const runs = h('div', {class: 'btns'});
+  api('profiles?project=' + encodeURIComponent(p.name)).then(v => put(runs, Object.keys(v.scripts).map(name =>
+    btn('Run ' + name, async () => { try { await api('session/script', {id: sid, name}); poll() } catch (x) {} })))).catch(() => {});
+  put(box, head, log, asks, runs, h('form', {class: 'keyform', onsubmit: async e => {
     e.preventDefault();
     try { await api('session/send', {id: sid, text: text.value}); text.value = ''; poll() } catch (err) {}
   }}, text, h('div', {class: 'btns'}, send, stop)));
 
-  const line = e => e.type == 'user' ? h('div', {class: 'card'}, h('b', {}, 'You'), h('p', {style: 'white-space:pre-wrap'}, e.text))
+  // What one turn changed: read when opened, and undone from there.
+  const changes = e => {
+    const undone = e.text.endsWith(' undo'), text = h('pre', {style: 'white-space:pre-wrap'}, 'Reading…');
+    const el = h('details', {ontoggle: async () => {
+      if (!el.open) return;
+      try { put(text, (await api(`session/diff?id=${sid}&seq=${e.seq}`)).diff) } catch (x) { put(text, x.message) }
+    }}, h('summary', {}, undone ? 'Files put back' : 'Changes in this turn'), text,
+      btn(undone ? 'Redo' : 'Undo this turn and later', async () => {
+        if (!confirm('Put the files back as they were before this? Changes made after it go too. You can redo.')) return;
+        try { say((await api('session/undo', {id: sid, seq: e.seq})).message); poll() } catch (x) {}
+      }));
+    return el;
+  };
+  const line = e => e.type == 'checkpoint' ? changes(e)
+    : e.type == 'user' ? h('div', {class: 'card'}, h('b', {}, 'You'), h('p', {style: 'white-space:pre-wrap'}, e.text))
     : e.type == 'text' ? h('p', {style: 'white-space:pre-wrap'}, e.text)
     : e.type == 'tool' ? h('p', {class: 'dim'}, e.text)
     : e.type == 'output' ? h('details', {}, h('summary', {class: 'dim'}, 'output'), h('pre', {style: 'white-space:pre-wrap'}, e.text))
@@ -167,11 +184,25 @@ async function profileDraw(p, box) {
         : h('p', {class: 'dim'}, 'No machines.'),
       Object.entries(e.secrets).map(([n, path]) => h('div', {class: 'row'}, h('b', {}, n), h('small', {class: 'dim'}, 'secret from ' + path))),
       e.mcp.length ? h('div', {class: 'row'}, h('b', {}, 'MCP'), h('span', {class: 'grow'}, e.mcp.join(', '))) : null] : null,
+    scriptsForm(p, v, redraw),
     h('h3', {}, 'Profiles'), h('p', {class: 'dim'}, 'Shared by all projects, kept in ~/backroom-master/profiles.json.'),
     names.map(n => h('div', {class: 'row'}, h('b', {class: 'grow'}, n),
       h('small', {class: 'dim'}, Object.keys(v.profiles[n].machines || {}).join(', ') || 'no machines'),
       btn('Edit', () => profileForm(v, n, redraw)))),
     h('div', {class: 'btns'}, btn('New profile', () => profileForm(v, '', redraw))));
+}
+
+function scriptsForm(p, v, after) {
+  const text = h('textarea', {rows: 3, placeholder: 'One per line: test = python3 -m unittest', 'aria-label': 'Scripts', autocapitalize: 'none'});
+  text.value = Object.entries(v.scripts).map(([n, c]) => `${n} = ${c}`).join('\n');
+  const parse = () => Object.fromEntries(text.value.split('\n').map(l => l.trim()).filter(Boolean)
+    .map(l => { const i = l.indexOf('='); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()] }));
+  const first = h('input', {placeholder: 'Name of the script a new copy runs first (optional)', 'aria-label': 'Setup script', value: v.setup});
+  return h('form', {class: 'keyform', onsubmit: async e => {
+    e.preventDefault();
+    try { say((await api('project/scripts', {project: p.name, scripts: parse(), setup: first.value.trim()})).message); after() } catch (x) {}
+  }}, h('h3', {}, 'Scripts'), h('p', {class: 'dim'}, 'Commands for this project, run from a session in its folder.'), text, first,
+    h('div', {class: 'btns'}, h('button', {type: 'submit', class: 'btn'}, 'Save scripts')));
 }
 
 function profileForm(v, name, after) {

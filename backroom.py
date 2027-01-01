@@ -1517,6 +1517,7 @@ def profile_view(name):
     shared = action_call(profiles.master)
     view = {"profiles": shared["profiles"], "defaults": shared["defaults"], "modes": profiles.MODES,
             "project": action_call(profiles.read, profiles.project_path(name)),
+            **action_call(profiles.scripts, name),
             "machines": [{"id": m["id"], "name": m["name"]} for m in machines.shells()], "mcp": [], "effective": None,
             "problem": ""}
     try:
@@ -1805,6 +1806,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/sessions": lambda: project_sessions(q["project"]),
             "/api/profiles": lambda: profile_view(q["project"]),
             "/api/session": lambda: session_poll(q["id"], q.get("after")),
+            "/api/session/diff": lambda: action_call(agent_sessions.diff, q["id"], q["seq"]),
             "/api/chat/sessions": chat_sessions,
             "/api/chat/family": lambda: chat_family(q["id"]),
             "/api/chat/poll": lambda: chat_poll(q["id"]),
@@ -1860,6 +1862,10 @@ class Handler(BaseHTTPRequestHandler):
                 effort=b.get("effort", "")),
             "/api/session/send": lambda: session_call("send", id=b["id"], text=b["text"]),
             "/api/session/stop": lambda: session_call("stop", id=b["id"]),
+            "/api/session/undo": lambda: session_call("undo", id=b["id"], seq=b["seq"]),
+            "/api/session/script": lambda: session_call("script", id=b["id"], name=b["name"]),
+            "/api/project/scripts": lambda: {"message": action_call(profiles.save_scripts,
+                action_call(projects.get, b["project"])["name"], b.get("scripts", {}), b.get("setup", ""))},
             "/api/session/remove": lambda: {"message": action_call(agent_sessions.remove, b["id"])},
             "/api/alerts/explain": lambda: action_call(explain_alert, b.get("id"), b.get("finding")),
             "/api/term/screen": lambda: action_call(terminal_screen, b.get("seen", ""), b.get("machine", "")),

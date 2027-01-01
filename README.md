@@ -223,6 +223,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 
 Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
 
+**Undo and scripts.** A turn that changed files shows what changed and can be undone. Per project you can name
+commands (tests, install) to run from a session, and one that runs first in every new copy.
+
 **Terminal sessions.** Pick **Terminal** as the agent to get a shell in the session's own copy, with the profile's
 machines and secrets, for any tool Backroom has no driver for.
 

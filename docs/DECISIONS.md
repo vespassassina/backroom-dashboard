@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2027-01-01: Checkpoints are private git refs, and scripts live outside the repository
+
+- Each turn is snapshotted before and after with a throwaway index into `refs/backroom/<session>`, so the branch, HEAD
+  and what is staged stay as they are. A turn that changed files shows its diff and an undo; undo takes its own
+  snapshot first, so it can be undone. Ignored files are in no snapshot and undo never touches them.
+- Undo needs the session's own copy. It does not move commits back and the agent is not told.
+- Scripts are kept with the project's settings in `~/.config/backroom`, not in the repository, so a clone cannot bring
+  commands that run. One can run first in a new copy; if it fails the first message is still sent. They run with the
+  profile's environment, count as a working session, stop after 15 minutes, and have secrets hidden in their output.
+
 ## 2027-01-01: A terminal session is the way in for any agent without a driver
 
 - It is a session with its own worktree and the profile's machines and secrets, shown on the Terminal page and held

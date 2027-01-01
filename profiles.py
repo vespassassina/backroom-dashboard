@@ -158,9 +158,38 @@ def delete_profile(name):
 def save_project(name, profile="", **settings):
     if profile and profile not in master()["profiles"]:
         raise actions.Refused("No such profile.", 404)
-    data = {**check_settings(settings), **({"profile": profile} if profile else {})}
+    kept = {k: v for k, v in read(project_path(name)).items() if k in ("scripts", "setup")}
+    data = {**kept, **check_settings(settings), **({"profile": profile} if profile else {})}
     write(project_path(name), data)
     return "Saved. It applies to sessions started from now on."
+
+
+def scripts(name):
+    """{"scripts": {name: command}, "setup": the one a new copy runs first, or ""}."""
+    own = read(project_path(name))
+    return {"scripts": own.get("scripts") or {}, "setup": own.get("setup") or ""}
+
+
+def setup_script(name):
+    """(name, command) to run in a new copy, or None."""
+    have = scripts(name)
+    command = have["scripts"].get(have["setup"])
+    return (have["setup"], command) if command else None
+
+
+def save_scripts(name, commands, setup=""):
+    """Kept with the project's settings here, not in the repository: a clone must not bring commands that run."""
+    if not isinstance(commands, dict) or len(commands) > 20:
+        raise actions.Refused("Give at most 20 scripts.")
+    for called, command in commands.items():
+        if not NAME.fullmatch(called) or not isinstance(command, str) or not command.strip() or len(command) > 2000:
+            raise actions.Refused("A script is a name of up to 40 letters, digits, spaces, - or _, and a command.")
+    if setup and setup not in commands:
+        raise actions.Refused("The script for a new copy is not in the list.")
+    data = read(project_path(name))
+    data.update(scripts={k: v.strip() for k, v in commands.items()}, setup=setup)
+    write(project_path(name), data)
+    return "Scripts saved."
 
 
 def forget(name):
