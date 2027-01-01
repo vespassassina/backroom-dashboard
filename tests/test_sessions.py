@@ -86,6 +86,10 @@ class Sessions(unittest.TestCase):
             folder = f"{self.home}/projects/bare"
             self.assertEqual(workspace.git(folder, "log", "--format=%an").stdout.strip(), "Backroom")
 
+    def test_a_ruler_is_not_taken_for_a_secret(self):
+        self.assertEqual(actions.redact("-" * 70), "-" * 70)
+        self.assertEqual(actions.redact("a1" * 25), "[secret]")
+
     def test_over_the_limit_a_message_waits_its_turn(self):
         first = self.runner.start("demo", "hang")["id"]
         second, third = self.runner.start("demo", "second"), self.runner.start("demo", "third")

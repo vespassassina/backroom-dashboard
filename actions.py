@@ -182,7 +182,8 @@ def redact(text):
     text = re.sub(r"(?i)\b(sk-|ghp_|github_pat_)[\w-]{16,}", "[token]", text)
     text = re.sub(r"(?i)((?:token|password|passwd|secret|api[_-]?key|bearer|authorization)[\"']?\s*[=:]\s*[\"']?)"
                   r"[^\s\"'&]{4,}", r"\1[hidden]", text)
-    return re.sub(r"[A-Za-z0-9+_-]{40,}", "[secret]", text)
+    # A run with no letter or digit is a ruler (a test report's dashes), not a secret.
+    return re.sub(r"[A-Za-z0-9+_-]{40,}", lambda m: "[secret]" if re.search(r"[A-Za-z0-9]", m[0]) else m[0], text)
 
 
 # ---- process helpers ----------------------------------------------------
