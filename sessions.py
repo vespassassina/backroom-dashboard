@@ -12,6 +12,7 @@ import time
 import actions
 import profiles
 import projects
+import term
 import workspace
 
 MAX_TEXT = 20000
@@ -82,6 +83,18 @@ def events(sid, after=0):
                                             "ORDER BY seq LIMIT 500", (sid, int(after)))]
 
 
+def shell(sid):
+    """What the Terminal page opens for a terminal session."""
+    session = get(sid)
+    if session["agent"] != "terminal" or not os.path.isdir(session["cwd"]):
+        raise actions.Refused("That session has no terminal, or its folder is gone.", 404)
+    return [term.HERE, sid, session["cwd"]]
+
+
+def end_shell(sid):
+    term.end([term.HERE, sid, ""])
+
+
 def place(name, sid, own_copy=True):
     """(folder, branch) a new session works in: its own worktree, or the project folder itself."""
     project = projects.get(name)
@@ -114,6 +127,8 @@ def remove(sid):
                 raise actions.Refused("The session has files that are not committed. Ask the agent to commit them, "
                                       "or delete them, then remove it.", 409)
             raise actions.Refused(f"git could not remove the worktree: {actions.redact(done.stderr.strip()[-300:])}", 409)
+    if session["agent"] == "terminal":
+        end_shell(sid)
     with connect() as db:
         db.execute("DELETE FROM events WHERE session = ?", (sid,))
         db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
@@ -125,7 +140,9 @@ def remove(sid):
 def forget(project):
     """The project is being deleted: drop its sessions."""
     with connect() as db:
-        for row in db.execute("SELECT id FROM sessions WHERE lower(project) = lower(?)", (project,)):
+        for row in db.execute("SELECT id, agent FROM sessions WHERE lower(project) = lower(?)", (project,)):
+            if row["agent"] == "terminal":
+                end_shell(row["id"])
             profiles.drop(row["id"])
         db.execute("DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE lower(project) = lower(?))", (project,))
         db.execute("DELETE FROM sessions WHERE lower(project) = lower(?)", (project,))

@@ -21,7 +21,13 @@ async function sessionList(p, box) {
   const model = pick('Model', [['', 'Default model'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']]);
   const own = h('input', {type: 'checkbox', checked: true});
   const rows = h('div', {}), catalogue = h('details', {}), agent = pick('Agent', [['', 'Project\'s agent']]);
-  const chosen = () => { model.hidden = (agent.value || usual) != 'claude' };
+  // A terminal is a shell in the session's copy: no model, no mode, and the text is only its name.
+  const chosen = () => {
+    const shell = agent.value == 'terminal';
+    model.hidden = shell || (agent.value || usual) != 'claude';
+    mode.hidden = shell; text.required = false;
+    text.placeholder = shell ? 'Name, if you like' : 'What should the agent do?';
+  };
   api('profiles?project=' + encodeURIComponent(p.name)).then(v => {
     if (!v.effective) { will.className = 'warn'; put(will, v.problem); return }
     const e = v.effective, set = e.settings;
@@ -51,7 +57,8 @@ async function sessionList(p, box) {
 async function agentList(box, choice, chosen) {
   let list;
   try { list = (await api('agents')).agents } catch (e) { return }
-  put(choice, h('option', {value: ''}, 'Project\'s agent'), list.filter(a => a.installed).map(a => h('option', {value: a.id}, a.name)));
+  put(choice, h('option', {value: ''}, 'Project\'s agent'), list.filter(a => a.installed).map(a => h('option', {value: a.id}, a.name)),
+    h('option', {value: 'terminal'}, 'Terminal (any tool)'));
   chosen();
   const install = a => async () => {
     if (!confirm(`Run this on the server?\n\n${a.install}`)) return;
@@ -90,6 +97,16 @@ async function sessionView(p, box) {
     if (SESS.open != sid) return;
     for (const e of r.events) if (e.seq > after) { after = e.seq; const el = line(e); if (el) log.append(el) }
     const s = r.session;
+    if (s.agent == 'terminal') {
+      const remove = btn('Remove', async () => {
+        if (!confirm('Remove this session? Whatever runs in its terminal is closed.')) return;
+        try { say((await api('session/remove', {id: sid})).message); back() } catch (e) {}
+      }, 'del');
+      put(box, h('div', {class: 'row'}, btn('Back', back), h('b', {class: 'grow'}, s.title), s.branch ? h('span', {class: 'dim'}, s.branch) : null, remove),
+        h('p', {class: 'dim'}, 'A shell in ' + s.cwd + ' with the machines and secrets of the profile. Start any tool in it. Home network only.'),
+        h('div', {class: 'btns'}, btn('Open terminal', () => openShell('session:' + sid, s.title), 'go')));
+      return;
+    }
     if (s.title + s.state + r.asks.length != seen) {
       seen = s.title + s.state + r.asks.length;
       put(head, btn('Back', back), h('b', {class: 'grow'}, s.title), s.branch ? h('span', {class: 'dim'}, s.branch) : null,

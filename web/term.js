@@ -80,14 +80,14 @@ const shellIds = () => fetch('/api/term/machines').then(r => r.ok ? r.json() : {
 views.Terminal = async () => {
   const {machines} = await api('term/machines').catch(() => ({machines: []}));
   // machines is empty from outside, where there is no shell at all.
-  if (machines.length && /^(guest|ct):/.test(TERM_AT.get())) machines.push({id: TERM_AT.get(), name: sessionStorage.getItem('term.name') || TERM_AT.get()});
+  if (machines.length && /^(guest|ct|session):/.test(TERM_AT.get())) machines.push({id: TERM_AT.get(), name: sessionStorage.getItem('term.name') || TERM_AT.get()});
   const at = machines.find(m => m.id == TERM_AT.get()), machine = at ? at.id : '';
   const pick = h('select', {'aria-label': 'Which machine', onchange: e => openShell(e.target.value)},
     h('option', {value: ''}, 'This box'), machines.map(m => h('option', {value: m.id}, m.name)));
   pick.value = machine;
   const out = h('div', {class: 'term', 'aria-label': 'Terminal output'});
   const input = h('textarea', {class: 'term-in', 'aria-label': 'Terminal input', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', rows: 1});
-  const note = h('p', {class: 'dim'}, at ? `A shell on ${at.name}, over SSH. The chat cannot read or type here. Type exit to disconnect.`
+  const note = h('p', {class: 'dim'}, machine.startsWith('session:') ? `The terminal of the session ${at.name}. The chat cannot read or type here.` : at ? `A shell on ${at.name}, over SSH. The chat cannot read or type here. Type exit to disconnect.`
     : 'A shell on this machine, as the Backroom user. The chat can type a command here; it runs only when you press Enter.');
   let mark = '', size = '', timer, dead = false, queue = Promise.resolve(), busy = false;
 

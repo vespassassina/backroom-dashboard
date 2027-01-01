@@ -1,4 +1,4 @@
-"""The Terminal page: a shell on this box and one per SSH machine, held by a private tmux server.
+"""The Terminal page: a shell on this box, one per SSH machine and one per terminal session, held by a private tmux server.
 
 tmux does the terminal emulation, so the page only draws text and sends keys, and the shell
 survives a Backroom restart. The chat may type a command here; only the user presses Enter.
@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import unicodedata
 
 import actions
@@ -15,6 +16,8 @@ SCROLLBACK = 1000   # lines the page gets above the screen
 KEY = re.compile(r"Enter|BSpace|Tab|BTab|Escape|Up|Down|Left|Right|Home|End|PPage|NPage|DC|IC|F([1-9]|1[0-2])"
                  r"|C-(Space|[a-z\[\]\\])|M-([a-zA-Z0-9.]|BSpace)")
 LOCAL = "term"      # the shell on this box; the only one the chat can read or type in
+HERE = "@session"   # first part of a target that is a terminal session: (HERE, id, folder). No SSH target starts with @
+APP = os.path.dirname(os.path.abspath(__file__))
 # Stays after ssh ends, so the reason can be read and nothing reconnects in a loop.
 SSH = """while :; do
 ssh -t -o ConnectTimeout=10 -o ServerAliveInterval=30 -- "$@"
@@ -41,7 +44,9 @@ def arguments(target):
 
 
 def session(target):
-    """The tmux session for an SSH target (user@address, or that and a command), or for this box when there is none."""
+    """The tmux session for an SSH target (user@address, or that and a command), a terminal session, or this box."""
+    if target and arguments(target)[0] == HERE:
+        return "s-" + arguments(target)[1]
     return "ssh-" + hashlib.sha256(" ".join(arguments(target)).encode()).hexdigest()[:10] if target else LOCAL
 
 
@@ -52,11 +57,22 @@ def ensure(target=""):
         tmux("has-session", "-t", f"={name}")
         return False
     except actions.Refused:
-        command = ["sh", "-c", SSH, "sh", *arguments(target)] if target else ["exec bash -l"]
+        command, folder = ["sh", "-c", SSH, "sh", *arguments(target)] if target else ["exec bash -l"], actions.home()
+        if target and arguments(target)[0] == HERE:
+            _, sid, folder = arguments(target)
+            command = [sys.executable, os.path.join(APP, "termshell.py"), sid]
         tmux("start-server", ";", "set", "-g", "history-limit", "5000", ";",
              "set", "-g", "default-terminal", "screen-256color", ";",
-             "new-session", "-d", "-s", name, "-x", "100", "-y", "30", "-c", actions.home(), *command)
+             "new-session", "-d", "-s", name, "-x", "100", "-y", "30", "-c", folder, *command)
         return True
+
+
+def end(target):
+    """Close a shell and whatever runs in it, if there is one."""
+    try:
+        tmux("kill-session", "-t", f"={session(target)}")
+    except actions.Refused:
+        pass   # none was running
 
 
 def info(what, target=""):

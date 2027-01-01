@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -12,6 +13,7 @@ import drivers
 import machines
 import profiles
 import sessiond
+import term
 import workspace
 
 BOX = {"name": "Build Box", "address": "10.0.0.9", "user": "dev", "kind": "linux"}
@@ -118,6 +120,33 @@ class Profiles(unittest.TestCase):
         os.remove(os.path.join(self.home, "key"))
         with self.assertRaises(actions.Refused):   # a file that went away stops the session
             profiles.effective("demo")
+
+    def test_a_terminal_session_is_a_shell_with_the_profile(self):
+        with open(os.path.join(self.home, "key"), "w") as f:
+            f.write("value-abc123\n")
+        profiles.save_profile("build", "full", {"Build Box": {}}, {"DEMO_KEY": "~/key"})
+        profiles.save_project("demo", "build")
+        runner = sessiond.Runner()
+        sid = runner.start("demo", "", agent="terminal")["id"]
+        with self.assertRaises(actions.Refused):
+            runner.send(sid, "hi")
+        target = backroom.shell_target("session:" + sid)
+        self.addCleanup(term.end, target)
+        term.ensure(target)
+        # The shell says it itself: the secret, its own ssh first, and the session's folder.
+        term.keys('echo "got=$DEMO_KEY"; command -v ssh; pwd\r', target=target)
+        for _ in range(100):
+            seen = term.screen(target=target)["text"]
+            if "got=value-abc123" in seen and sid[:8] in seen.split("got=value-abc123")[1]:
+                break
+            time.sleep(0.1)
+        self.assertIn("got=value-abc123", seen)
+        self.assertIn(profiles.ssh_dir(sid) + "/bin/ssh", seen.replace("\n", ""))
+        pane = term.info("#{pane_current_path}", target)
+        self.assertEqual(pane, sessiond.sessions.get(sid)["cwd"])
+        sessiond.sessions.remove(sid)
+        with self.assertRaises(actions.Refused):
+            term.info("#{pane_pid}", target)
 
     def test_full_access_only_where_it_was_turned_on(self):
         runner = sessiond.Runner()

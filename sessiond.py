@@ -45,6 +45,8 @@ class Runner:
     def start(self, project, text, mode="", model="", effort="", own_copy=True, agent=""):
         """What is left empty comes from the project and the master (profiles.effective)."""
         name = projects.get(project)["name"]
+        if agent == "terminal":
+            return self.terminal(project, name, text, own_copy)
         setup = profiles.effective(name, agent=agent, mode=mode, model=model, effort=effort)
         value = {k: v["value"] for k, v in setup["settings"].items()}
         agreed = profiles.effective(name)["settings"]["mode"]["value"]
@@ -83,6 +85,19 @@ class Runner:
             self.deliver(sid, text)
         return {"id": sid}
 
+    def terminal(self, project, name, text, own_copy):
+        """A session that is a shell: nothing is driven and nothing runs until the Terminal page opens it."""
+        setup = profiles.effective(name)
+        sid, now = str(uuid.uuid4()), time.time()
+        cwd, branch = sessions.place(project, sid, own_copy)
+        title = actions.redact(str(text).strip().split("\n")[0][:80]) or "Terminal"
+        with sessions.connect() as db:
+            db.execute("INSERT INTO sessions (id, project, title, cwd, branch, mode, model, effort, state, created, "
+                       "updated, agent, setup) VALUES (?,?,?,?,?,'','','',?,?,?,'terminal',?)",
+                       (sid, project, title, cwd, branch, "terminal", now, now,
+                        json.dumps({k: setup[k] for k in ("profile", "machines", "secrets")})))
+        return {"id": sid}
+
     def message(self, text):
         if not isinstance(text, str) or not text.strip():
             raise actions.Refused("Write a message.")
@@ -91,7 +106,8 @@ class Runner:
     def send(self, id, text):
         text = self.message(text)
         with self.lock:
-            sessions.get(id)
+            if sessions.get(id)["agent"] == "terminal":
+                raise actions.Refused("This session is a terminal: type in it.", 409)
             if self.live.get(id, {}).get("working"):
                 raise actions.Refused("Still working on the last message.", 409)
             self.room()

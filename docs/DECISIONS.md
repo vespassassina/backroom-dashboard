@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2027-01-01: A terminal session is the way in for any agent without a driver
+
+- It is a session with its own worktree and the profile's machines and secrets, shown on the Terminal page and held
+  by the same tmux server, so it survives a Backroom restart. No mode, model or MCP servers: the tool asks on its own
+  screen. Nothing watches it, so it does not count towards the working-session limit.
+- `termshell.py` builds the environment inside tmux, so no secret is on a command line. Not a login shell, which
+  would reset PATH. What is typed and printed is not logged, and secrets are not hidden on screen.
+- Removing the session closes the shell. Home network only, like every terminal.
+
 ## 2027-01-01: Profile secrets are files read into the environment; MCP servers are picked by name
 
 - A profile stores the variable name and the file path, never the value. The file is read when the agent process

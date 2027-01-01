@@ -674,6 +674,8 @@ def shell_target(machine):
     """What a shell connects to: user@address for a machine, ssh arguments for a guest or container, "" for this box."""
     if not machine:
         return ""
+    if str(machine).startswith("session:"):
+        return agent_sessions.shell(str(machine)[len("session:"):])
     if str(machine).startswith(("guest:", "ct:")):
         target = GUEST_SHELLS.get(machine) or environment.shell(machine, environment.snapshot(), machines.shells())
         if not target:

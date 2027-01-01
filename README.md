@@ -223,6 +223,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now backroom-sessions
 
 Four sessions can work at once; change it with `limit` under `[sessions]` in `config.toml`.
 
+**Terminal sessions.** Pick **Terminal** as the agent to get a shell in the session's own copy, with the profile's
+machines and secrets, for any tool Backroom has no driver for.
+
 **Profiles.** On a project's **Profile** tab, make a profile: a mode and the SSH machines it may use, each with what it
 is for and, if you like, its own key file. A profile can also hand the agent **secrets** (`NAME=~/path/to/file`, read
 when the session starts, only the path is stored) and **MCP servers** defined in `~/backroom-master/mcp.json` (Claude
