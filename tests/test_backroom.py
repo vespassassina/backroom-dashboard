@@ -355,10 +355,15 @@ class Backroom(unittest.TestCase):
 
         listed = lambda name, **a: json.loads(call(name, **a)[1])
         sid = "11111111-1111-1111-1111-111111111111"
-        # "Ask me" overrides what settings.json allows; the other modes, and a run nobody can answer, are left alone.
-        self.assertIn('"ask": ["Bash", "Edit", "Write", "NotebookEdit"]', " ".join(chat.backroom_tools("default", sid)))
-        for other in (chat.backroom_tools("acceptEdits", sid), chat.backroom_tools("default")):
-            self.assertNotIn("--settings", other)
+        # The side chat says "ask rules": what settings.json allows runs there without asking.
+        self.assertNotIn("--settings", chat.options("default", "", "", sid))
+        # A project session in "Ask me" asks anyway; the other modes are left alone.
+        import drivers
+        command = lambda mode: drivers.Claude.command(unittest.mock.Mock(session={"id": sid, "mode": mode, "model": "", "effort": ""}), False)
+        with unittest.mock.patch.object(drivers, "setup_of", return_value={}), unittest.mock.patch.object(
+                drivers, "about", return_value=""):
+            self.assertIn('"ask": ["Bash", "Edit", "Write", "NotebookEdit"]', " ".join(command("default")))
+            self.assertNotIn("--settings", command("acceptEdits"))
         allowed = chat.backroom_tools("default", sid)
         allowed = allowed[allowed.index("--allowedTools") + 1].split(",")
         for name in tools.ASK_FIRST:   # these wait for the user's yes on the page

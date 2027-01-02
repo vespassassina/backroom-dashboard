@@ -52,6 +52,8 @@ def texts(content):
         return "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type", "text") == "text")
     return str(content or "")
 
+ASK_ME = ["Bash", "Edit", "Write", "NotebookEdit"]
+
 
 class Driver:
     def __init__(self, session, write, emit, done, ask):
@@ -80,6 +82,9 @@ class Claude(Driver):
         args = [cockpit.claude_bin(), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose"]
         args += chat.backroom_tools(s["mode"], s["id"])
+        # "Ask me" asks before these even where settings.json allows them: an "ask" rule wins over an "allow".
+        if s["mode"] == "default":
+            args += ["--settings", json.dumps({"permissions": {"ask": ASK_ME}})]
         args += ["--model", s["model"]] if s["model"] else []
         args += ["--effort", s["effort"]] if s["effort"] else []
         mode = "bypassPermissions" if s["mode"] == "full" else s["mode"]

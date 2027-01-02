@@ -6,8 +6,10 @@ Newest first.
 
 - A `settings.json` that allows `Bash`, `Edit` or `Write` overrode the page's "Ask me": nothing was asked. Found by
   the first real pipeline run.
-- In "Ask me", chats and project sessions now pass an "ask" rule for shell commands and file edits, which wins over
+- In "Ask me", project sessions and tasks now pass an "ask" rule for shell commands and file edits, which wins over
   an "allow". Your `settings.json` is not changed.
+- The side chat does not: its default mode says "ask rules", so what you allowed runs there without asking. It did
+  ask for a day (2027-01-01), which read as permissions being ignored.
 - "Accept edits" is left as it was: there `settings.json` still decides about shell commands. So are tools other than
   these (web, MCP servers of your own).
 
