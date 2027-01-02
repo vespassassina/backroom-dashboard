@@ -58,6 +58,7 @@ button.del,.btn.del{color:var(--bad)}
 .iconbtn{width:44px;padding:0;flex:none}
 .ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .btns,.options,.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.split{display:inline-flex}.split>button:not(:only-child){border-radius:8px 0 0 8px}.split>select{width:auto;border-radius:0 8px 8px 0;border-left:0}
 .cardhead{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:16px}.card>.cardhead{font-weight:400}
 .cardhead h2{margin:0}.cardhead .btns{margin-left:auto;justify-content:flex-end}
 .acts{justify-content:flex-end}

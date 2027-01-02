@@ -298,7 +298,7 @@ class Runner:
 
         def ask(tool, data):
             return approvals.ask(os.path.join(sessions.conf(), "approvals"), sid, tool, data, who=session["project"],
-                                 link=f"/?session={sid}&project={quote(session['project'])}")
+                                 remember=session["mode"] != "plan", link=f"/?session={sid}&project={quote(session['project'])}")
 
         driver = run["driver"] = drivers.DRIVERS[session["agent"]](session, write, emit,
                                                                    lambda error: self.finish(sid, run, error and hide(error)), ask)

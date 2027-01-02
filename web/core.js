@@ -96,6 +96,18 @@ function layoutSwitch(key, draw) {
   return {box, cards: () => now() == 'cards'};
 }
 const btn = (label, onclick, cls = '', ic) => h('button', {type: 'button', class: 'btn ' + cls, onclick}, ic && icon(ic), label);
+// Deny, and an Allow whose reach is picked beside it. It starts at "once" on every question.
+function askButtons(q, answer) {
+  const reach = q.once ? null : h('select', {'aria-label': `How long to allow ${q.tool}`},
+    [['once', 'once'], ['session', 'for this session'], ['always', 'always']].map(([v, t]) => h('option', {value: v}, t)));
+  const press = allow => e => {
+    e.target.closest('.askbtns').querySelectorAll('button, select').forEach(x => { x.disabled = true });
+    answer(allow, allow && reach ? reach.value : 'once');
+  };
+  return h('div', {class: 'btns askbtns'},
+    h('button', {type: 'button', class: 'btn', onclick: press(false)}, 'Deny'),
+    h('span', {class: 'split'}, h('button', {type: 'button', class: 'btn go', onclick: press(true)}, 'Allow'), reach));
+}
 // A card's title with its buttons on the same line, on the right.
 const cardHead = (title, ...buttons) => h('div', {class: 'cardhead'}, h('h2', {}, title), h('div', {class: 'btns'}, buttons));
 const pill = (text, cls) => h('span', {class: 'pill ' + cls}, text);

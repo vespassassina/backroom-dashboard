@@ -1171,20 +1171,27 @@ def waiting(sid):
         text = data["command"] if q["tool"] == "Bash" and "command" in data else json.dumps(data, indent=1)
         text = redact(text)
         more = len(text) - 4000
-        out.append({"id": q["id"], "tool": q["tool"],
+        out.append({"id": q["id"], "tool": q["tool"], "once": q.get("once", False),
                     "text": text[:4000] + (f"\n[{more} more characters not shown]" if more > 0 else "")})
     return out
 
 
-def answer_ask(sid, qid, allow):
-    if not isinstance(allow, bool):
+def answer_ask(sid, qid, allow, scope="once"):
+    if not isinstance(allow, bool) or scope not in approvals.SCOPES:
         raise Bad("Allow or deny.")
     try:
-        q = approvals.answer(APPROVALS, sid, qid, allow)
+        q = approvals.answer(APPROVALS, sid, qid, allow, scope)
     except (ValueError, FileExistsError) as e:
         raise Bad(str(e), 409)
     what = redact(str(q["input"].get("command") or q["input"].get("file_path") or ""))[:200].replace("\n", " ")
-    audit(f"chat {'allowed' if allow else 'denied'} {q['tool']} {what}".rstrip())
+    audit(f"chat {'allowed' if allow else 'denied'} {q['tool']} {what}".rstrip()
+          + (f" (and again: {scope})" if allow and scope != "once" else ""))
+
+
+def revoke_grant(tool):
+    approvals.revoke(APPROVALS, tool)
+    audit(f"always allowed taken back: {tool}")
+    return {"ok": True}
 
 
 def stop_chat(sid):
@@ -1226,6 +1233,7 @@ def permission_rules():
     except (OSError, ValueError):
         servers = []
     return {"rules": rules, "mode": mode, "version": digest(text), "servers": servers,
+            "granted": approvals.grants(APPROVALS)["always"],
             "secrets": [f"~/{k['name']}" for k in list_keys()], "refused": refused(list(chat.runs.values()))}
 
 
@@ -1934,7 +1942,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/term/keys": lambda: action_call(terminal_keys, b.get("text", ""), b.get("key", ""), bool(b.get("pasted")),
                                               b.get("machine", "")),
             "/api/term/resize": lambda: action_call(terminal_resize, b["cols"], b["rows"], b.get("machine", "")),
-            "/api/chat/answer": lambda: answer_ask(b["id"], b["ask"], b["allow"]),
+            "/api/chat/answer": lambda: answer_ask(b["id"], b["ask"], b["allow"], b.get("scope", "once")),
+            "/api/permissions/revoke": lambda: revoke_grant(b["tool"]),
             "/api/push/subscribe": lambda: push_change(push.subscribe, b.get("endpoint"), b.get("origin")),
             "/api/push/unsubscribe": lambda: push_change(push.unsubscribe, b.get("endpoint")),
             "/api/service": lambda: control_service(b["name"], b["action"]),

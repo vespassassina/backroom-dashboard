@@ -345,6 +345,39 @@ class Backroom(unittest.TestCase):
         finally:
             subprocess.run(["tmux", "-S", f"{b.CONF}/term.sock", "kill-server"], capture_output=True)
 
+    def test_a_yes_can_stand_for_a_session_or_always(self):
+        import approvals
+        folder = os.path.join(self.tmp.name if hasattr(self, "tmp") else tempfile.mkdtemp(), "conf", "approvals")
+        got = []
+
+        def question(sid, tool, scope=None, **kw):
+            """Ask; answer with scope when a question shows up. True if one was shown."""
+            t = threading.Thread(target=lambda: got.append(approvals.ask(folder, sid, tool, {}, 5, 0.01, **kw)))
+            t.start()
+            shown = False
+            while t.is_alive() and not shown:
+                for q in approvals.pending(folder, sid):
+                    approvals.answer(folder, sid, q["id"], scope is not None, scope or "once")
+                    shown = True
+                time.sleep(0.01)
+            t.join()
+            return shown
+
+        self.assertTrue(question("a", "Bash", "once"))
+        self.assertTrue(question("a", "Bash", "session"))
+        self.assertFalse(question("a", "Bash"))
+        self.assertEqual(got[-1], True)
+        self.assertTrue(question("b", "Bash", "always"))       # "session" stayed with its session
+        self.assertFalse(question("c", "Bash"))
+        self.assertTrue(question("c", "Edit"))                 # per tool; a deny stays a deny
+        self.assertEqual(got[-1], False)
+        self.assertTrue(question("c", "Bash", remember=False))  # plan mode asks anyway
+        with open(os.path.join(os.path.dirname(folder), "careful-chats.json"), "w") as f:
+            json.dump(["logs"], f)
+        self.assertTrue(question("logs", "Bash"))              # a chat that reads logs asks anyway
+        approvals.revoke(folder, "Bash")
+        self.assertTrue(question("a", "Bash"))
+
     def test_chat_tools_for_jobs_and_todo_items(self):
         import chat
         import tools

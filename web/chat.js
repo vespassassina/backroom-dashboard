@@ -146,12 +146,11 @@ async function chatPanel() {
   side.onclick = e => { if (!pop.contains(e.target)) pop.hidden = true };
   // Claude is waiting: show exactly what it wants to run.
   const question = (id, q) => {
-    const reply = allow => async e => {
-      e.target.parentNode.querySelectorAll('button').forEach(b => b.disabled = true);
-      try { await api('chat/answer', {id, ask: q.id, allow}) } finally { seen = ''; refresh() }
+    const reply = async (allow, scope) => {
+      try { await api('chat/answer', {id, ask: q.id, allow, scope}) } finally { seen = ''; refresh() }
     };
     return h('div', {class: 'bubble ask'}, h('b', {}, `Claude wants to use ${q.tool}`), h('pre', {}, q.text),
-      h('div', {class: 'options'}, h('button', {class: 'go', onclick: reply(true)}, 'Allow'), h('button', {onclick: reply(false)}, 'Deny')));
+      askButtons(q, reply));
   };
   async function refresh() {
     if (!chatId) return;

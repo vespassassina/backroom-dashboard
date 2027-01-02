@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2027-01-02: A yes can stand, per tool
+
+- Every question has Deny, and Allow with a choice beside it: once, for this session, always. It starts at "once".
+- The grant is per tool ("Bash" means every command), not per command: matching command lines is easy to get wrong.
+- Backroom keeps it (`grants.json`) and answers itself, so it also works in "Ask me" and with other agents.
+  "Always" is listed on the Permissions page, where it can be removed. `settings.json` is not written.
+- Asked every time anyway: plan mode, a chat that reads logs, and a tool your `settings.json` has an "ask" rule for.
+
 ## 2027-01-01: "Ask me" asks, whatever settings.json allows
 
 - A `settings.json` that allows `Bash`, `Edit` or `Write` overrode the page's "Ask me": nothing was asked. Found by

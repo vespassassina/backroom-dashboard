@@ -413,6 +413,11 @@ views.Permissions = async () => {
     const n = changed();
     put(root, 
       h('p', {class: 'dim'}, 'Deny wins over Ask, and Ask wins over Allow. In the chat here, Ask shows Allow and Deny buttons. Applies to every Claude Code session of the Backroom user.'),
+      (d.granted || []).length ? h('section', {class: 'card'}, h('h3', {}, 'Always allowed from a question'),
+        h('p', {class: 'dim'}, 'You picked "always" on these. Backroom answers yes for you; Claude in a terminal does not see this.'),
+        d.granted.map(tool => h('div', {class: 'btns'}, h('code', {}, tool), btn('Remove', async () => {
+          await api('permissions/revoke', {tool}); d.granted = d.granted.filter(t => t != tool); draw();
+        }, 'del')))) : null,
       // A rule on all of Bash beats every command rule below it, which is easy to miss.
       rules.Bash == 'deny' || rules.Bash == 'ask' && Object.keys(rules).some(r => r.startsWith('Bash(') && rules[r] == 'allow') ?
         h('section', {class: 'card warn'}, h('h3', {}, rules.Bash == 'ask' ? 'Bash is set to Ask: every command asks you first' : 'Bash is set to Deny: no command can run'),

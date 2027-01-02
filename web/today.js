@@ -170,9 +170,8 @@ function recentChats(chats) {
 }
 
 function findingBody(f, names) {
-  const answer = (allow, e) => async () => {
-    e.currentTarget.parentNode.querySelectorAll('button').forEach(b => { b.disabled = true });
-    try { await api('chat/answer', {id: f.ask.sid, ask: f.ask.qid, allow}); say(allow ? 'Allowed.' : 'Denied.') } catch (x) {}
+  const answer = async (allow, scope) => {
+    try { await api('chat/answer', {id: f.ask.sid, ask: f.ask.qid, allow, scope}); say(allow ? 'Allowed.' : 'Denied.') } catch (x) {}
     show('Today');
   };
   const snooze = async days => {
@@ -180,9 +179,7 @@ function findingBody(f, names) {
     TODAY.open = null; show('Today');
   };
   return h('div', {class: 'need-body'},
-    f.ask && h('div', {class: 'btns'},
-      h('button', {type: 'button', class: 'btn go', onclick: e => answer(true, e)()}, 'Allow'),
-      h('button', {type: 'button', class: 'btn', onclick: e => answer(false, e)()}, 'Deny')),
+    f.ask && askButtons(f.ask, answer),
     f.actions.length ? h('div', {class: 'btns'}, f.actions.map(id => btn(names[id] || id, () => openAction(id), f.actions[0] == id ? 'main' : '', 'play'))) : null,
     h('div', {class: 'btns'}, SNOOZE.map(([days, label]) => btn(label, () => snooze(days), 'quiet')),
       f.ask ? btn('Ask Claude about this', () => askClaude(`About this finding: ${f.title}. `), 'quiet', 'assist')

@@ -126,7 +126,7 @@ def findings(home, approvals_dir, problems, catalogue, now=None, with_snoozed=Fa
     for q in approvals.pending(approvals_dir):
         add(f"approval:{q['id']}", f"Chat asks to run {q['tool']}",
             actions.redact(json.dumps(q.get("input"), ensure_ascii=False)[:300]), "warn",
-            ask={"sid": q["sid"], "qid": q["id"]})
+            ask={"sid": q["sid"], "qid": q["id"], "tool": q["tool"], "once": q.get("once", False)})
 
     for p in problems:
         add(f"env:{digest(p)}", p, "From the Environment page.", "bad")

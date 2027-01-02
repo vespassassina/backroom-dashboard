@@ -290,8 +290,8 @@ APPROVE = {"name": "approve", "description": "Asks the user on the page whether 
                            "tool_use_id": STR}, "required": ["tool_name", "input"]}}
 
 
-def approve(sid, tool_name, input, **_):
-    if approvals.ask(b.APPROVALS, sid, tool_name, input, link=f"/?chat={sid}"):
+def approve(sid, tool_name, input, remember=True, **_):
+    if approvals.ask(b.APPROVALS, sid, tool_name, input, link=f"/?chat={sid}", remember=remember):
         return {"behavior": "allow", "updatedInput": input}
     return {"behavior": "deny", "message": "The user did not allow this."}
 
@@ -308,7 +308,7 @@ def handle(msg, readonly, sid=None, mode="default", child=False):
     if method == "tools/call":
         try:
             if sid and params.get("name") == "approve":
-                out = approve(sid, **params["arguments"])
+                out = approve(sid, **dict(params["arguments"], remember=mode != "plan"))
                 return {"content": [{"type": "text", "text": json.dumps(out)}]}
             if params.get("name") not in names(readonly, child):
                 raise b.Bad("Unknown tool, or not allowed in plan mode.")

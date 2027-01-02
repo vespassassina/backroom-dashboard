@@ -194,10 +194,10 @@ async function sessionView(p, box) {
     const now = r.asks.map(q => q.id).join();
     if (now != shown) {
       shown = now;
-      const reply = (q, allow) => async () => { try { await api('chat/answer', {id: sid, ask: q.id, allow}); poll() } catch (e) {} };
+      const reply = q => async (allow, scope) => { try { await api('chat/answer', {id: sid, ask: q.id, allow, scope}); poll() } catch (e) {} };
       put(asks, r.asks.map(q => h('div', {class: 'card'}, h('p', {class: 'warn'}, `The agent asks to use ${q.tool}`),
         h('pre', {style: 'white-space:pre-wrap'}, q.text),
-        h('div', {class: 'btns'}, btn('Deny', reply(q, false)), btn('Allow', reply(q, true), 'go')))));
+        askButtons(q, reply(q)))));
     }
     SESS.timer = setTimeout(poll, r.events.length == 500 ? 0 : s.state == 'working' ? 1000 : 5000);
   }
